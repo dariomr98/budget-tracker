@@ -1,6 +1,6 @@
-# Budget Tracker
+# Auren
 
-A personal budget tracker that runs as a static web app on GitHub Pages and keeps its data in a **Google Sheet in your own Google account**. It works on desktop and phone, can be installed to the home screen, and keeps working offline.
+Auren is a personal budget tracker that runs as a static web app on GitHub Pages and keeps its data in a **Google Sheet in your own Google account**. It works on desktop and phone, can be installed to the home screen, and keeps working offline.
 
 **Live app:** https://dariomr98.github.io/budget-tracker/
 
@@ -9,7 +9,7 @@ This repository contains **code only**. It holds no financial data, exports, bac
 ## How it works
 
 - **Sign-in:** Google Identity Services with the minimal scope `https://www.googleapis.com/auth/drive.file`. The app can only see files it created itself.
-- **Storage:** On first sign-in the app creates a spreadsheet named **"Budget Tracker"** with the tabs `Expenses`, `Categories`, `Budget`, `Income`, `Cards` and `ImportLog`, and remembers its ID in `localStorage`. On another device, it finds the same spreadsheet in your Drive.
+- **Storage:** On first sign-in the app creates a spreadsheet named **"Budget Tracker"** (the spreadsheet keeps this name; only the app is called Auren) with the tabs `Expenses`, `Categories`, `Budget`, `Income`, `Cards` and `ImportLog`, and remembers its ID in `localStorage`. On another device, it finds the same spreadsheet in your Drive.
 - **Irregular income:** A seventh tab, `IrregularIncome` (`id, date, source, amount, notes`), stores actual irregular payments recorded on the Income screen. It has no estimates; each record counts in the month of its date. Existing sheets get this tab added automatically on the next sync, and no other tab is changed.
 - **Sync:** The app reads the sheet when it opens and writes on every save. Offline, writes are queued on the device (`localStorage`) and synced when the connection returns. The chip at the top right shows the sync status. Tap it to sign in or retry.
 - **Access token:** It is kept only in memory and in the browser tab's `sessionStorage`, and lasts about 1 hour. When it expires, the chip shows "Sign in to sync": tap it to reconnect. Local entries are never lost.

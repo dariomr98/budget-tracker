@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Budget Tracker</title>
+<title>Auren</title>
 <meta name="description" content="Personal budget tracker. Your data is stored in a Google Sheet in your own Google account.">
 <meta name="theme-color" content="#1757ac">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Budget">
+<meta name="apple-mobile-web-app-title" content="Auren">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <style>
 :root{
@@ -158,7 +158,7 @@ dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;pos
 <body>
 <div class="app">
   <header class="top">
-    <h1>Budget Tracker</h1>
+    <h1>Auren</h1>
     <button class="chip" id="syncChip" type="button" data-s="local" aria-live="polite"><span class="dot"></span><span id="syncText">Local only</span></button>
   </header>
   <nav class="tabs" id="nav" aria-label="Sections"></nav>
@@ -166,7 +166,7 @@ dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;pos
 </div>
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
 <div class="toast hidden" id="toast" role="status"></div>
-<noscript>Budget Tracker needs JavaScript.</noscript>
+<noscript>Auren needs JavaScript.</noscript>
 <script>
 'use strict';
 (function(){
@@ -534,7 +534,7 @@ function parseCSV(text){
 }
 function importCSV(text){
   const rows = parseCSV(text);
-  if (!rows.length || rows[0][0] !== 'table') throw new Error('Not a Budget Tracker backup: the first column must be "table".');
+  if (!rows.length || rows[0][0] !== 'table') throw new Error('Not an Auren backup: the first column must be "table".');
   const head = rows[0], out = {};
   for (const r of rows.slice(1)){
     const t = r[0]; if (!TABLES[t]) continue;

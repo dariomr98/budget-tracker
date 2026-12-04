@@ -1,6 +1,6 @@
-/* Budget Tracker service worker: caches the app shell only. Never caches Google API traffic or user data. */
-const CACHE = 'budget-tracker-v2';
-const SHELL = ['./', './index.html', './manifest.json', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
+/* Auren service worker: caches the app shell only. Never caches Google API traffic or user data. */
+const CACHE = 'budget-tracker-v3';
+const SHELL = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
