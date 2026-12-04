@@ -10,6 +10,7 @@ This repository contains **code only**. It holds no financial data, exports, bac
 
 - **Sign-in:** Google Identity Services with the minimal scope `https://www.googleapis.com/auth/drive.file`. The app can only see files it created itself.
 - **Storage:** On first sign-in the app creates a spreadsheet named **"Budget Tracker"** with the tabs `Expenses`, `Categories`, `Budget`, `Income`, `Cards` and `ImportLog`, and remembers its ID in `localStorage`. On another device, it finds the same spreadsheet in your Drive.
+- **Irregular income:** A seventh tab, `IrregularIncome` (`id, date, source, amount, notes`), stores actual irregular payments recorded on the Income screen. It has no estimates; each record counts in the month of its date. Existing sheets get this tab added automatically on the next sync, and no other tab is changed.
 - **Sync:** The app reads the sheet when it opens and writes on every save. Offline, writes are queued on the device (`localStorage`) and synced when the connection returns. The chip at the top right shows the sync status. Tap it to sign in or retry.
 - **Access token:** It is kept only in memory and in the browser tab's `sessionStorage`, and lasts about 1 hour. When it expires, the chip shows "Sign in to sync": tap it to reconnect. Local entries are never lost.
 - **Offline shell:** `sw.js` caches the app files only. Google API requests and your data are never cached by the service worker.

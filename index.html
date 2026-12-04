@@ -186,7 +186,8 @@ const TABLES = {
   Budget:    ['month','category','planned'],
   Income:    ['id','source','type','frequency','amount','payment_days','first_payment_date','variable','active','actuals','notes'],
   Cards:     ['id','name','last4','cutoff_day','payment_day','payment_window_days','credit_limit','apr','apr_variable','statement_balance','minimum_payment','no_interest_payment','due_date','notes'],
-  ImportLog: ['timestamp','action','details','rows']
+  ImportLog: ['timestamp','action','details','rows'],
+  IrregularIncome: ['id','date','source','amount','notes'] // added later: actual irregular payments only, no estimates
 };
 const TABLE_NAMES = Object.keys(TABLES);
 const NUM_COLS = new Set(['amount','planned','cutoff_day','payment_day','payment_window_days','credit_limit','apr','statement_balance','minimum_payment','no_interest_payment','rows']);
@@ -307,6 +308,18 @@ function incomeForMonth(incomes, mk){
   items.sort((a,b)=>a.date.localeCompare(b.date));
   return { total: round2(items.reduce((t,i)=>t+i.amount,0)), items };
 }
+/** Irregular income: real recorded payments only. A month with no records is $0. */
+function irregularForMonth(d, mk){
+  const items = (d.IrregularIncome||[]).filter(r => isISO(r.date) && monthOf(r.date) === mk).sort((a,b)=>a.date.localeCompare(b.date));
+  return { total: round2(items.reduce((t,r)=>t+(Number(r.amount)||0),0)), items };
+}
+/** All income dated in a month: scheduled sources (Income tab) plus irregular records. */
+function monthIncome(d, mk){
+  const reg = incomeForMonth(d.Income, mk), irr = irregularForMonth(d, mk);
+  const items = reg.items.concat(irr.items.map(r => ({ id:r.id, source:r.source, date:r.date, amount:Number(r.amount)||0, estimated:false, irregular:true })));
+  items.sort((a,b)=>a.date.localeCompare(b.date));
+  return { total: round2(reg.total + irr.total), items };
+}
 function nextIncome(src, from){
   for (let i=0;i<15;i++){
     const ds = incomeDates(src, addMonths(monthOf(from), i)).filter(d => d >= from);
@@ -385,7 +398,7 @@ function avg3(d, mk, cat){
   return round2(t/3);
 }
 function monthSummary(d, mk){
-  const income = incomeForMonth(d.Income, mk).total;
+  const income = monthIncome(d, mk).total;
   const cash = cashFlowTotal(d, mk);
   const sav = plannedSavings(d, mk);
   return {
@@ -437,7 +450,7 @@ function advice(d, mk, today){
   for (let i=0;i<3;i++){ const m2 = addMonths(mk,-i); nonCardAvg += cashFlowExpenses(d, m2).filter(e=>e.payment_method!=='Credit Card').reduce((t,e)=>t+Number(e.amount||0),0); }
   nonCardAvg = round2(nonCardAvg/3);
   const savNext = d.Budget.some(b=>b.month===next) ? plannedSavings(d, next) : plannedSavings(d, mk);
-  const incNext = incomeForMonth(d.Income, next).total;
+  const incNext = monthIncome(d, next).total;
   const expected = round2(cardTotal + nonCardAvg + savNext);
   if (incNext>0 || expected>0){
     const ok = incNext >= expected;
@@ -550,17 +563,19 @@ function defaultData(){
       normalizeRow('Income',{id:'inc_comisiones', source:'Comisiones', type:'Employment', frequency:'Monthly', amount:0, payment_days:'15', variable:'Yes', active:'Yes'})
     ],
     Cards: [ card('card_bancomer','Bancomer',3,23,0), card('card_amex','Amex',23,12,1) ],
-    ImportLog: []
+    ImportLog: [],
+    IrregularIncome: []
   };
 }
 
 /* ============================================================
    LOCAL STORE + OFFLINE QUEUE
    ============================================================ */
+const LSP = TEST_MODE ? 'bt.test.' : 'bt.'; // tests.html runs in an isolated namespace; the real app keeps using 'bt.'
 const LS = {
-  get(k, def){ try { const v = localStorage.getItem('bt.'+k); return v === null ? def : JSON.parse(v); } catch { return def; } },
-  set(k, v){ try { localStorage.setItem('bt.'+k, JSON.stringify(v)); } catch(e){ toast('Could not save on this device: '+e.message); } },
-  del(k){ localStorage.removeItem('bt.'+k); }
+  get(k, def){ try { const v = localStorage.getItem(LSP+k); return v === null ? def : JSON.parse(v); } catch { return def; } },
+  set(k, v){ try { localStorage.setItem(LSP+k, JSON.stringify(v)); } catch(e){ toast('Could not save on this device: '+e.message); } },
+  del(k){ localStorage.removeItem(LSP+k); }
 };
 const Store = {
   data: null,
@@ -668,7 +683,7 @@ const Sheets = {
 };
 function mergeData(remote, local){
   const out = {};
-  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action };
+  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id };
   for (const t of TABLE_NAMES){
     const seen = new Set((remote[t]||[]).map(keyOf[t]));
     out[t] = [...(remote[t]||[]), ...(local[t]||[]).filter(o => !seen.has(keyOf[t](o)))];
@@ -831,7 +846,7 @@ function lineChart(points){
 /* ---------------- Dashboard ---------------- */
 function renderDashboard(){
   const d = D(), mk = UI.month, today = todayISO(), s = monthSummary(d, mk);
-  const inc = incomeForMonth(d.Income, mk);
+  const inc = monthIncome(d, mk);
   const br = cashFlowBreakdown(d, mk);
   const es = essentialSplit(d, mk), est = es.essential + es.nonEssential;
   const by = accruedByCategory(d, mk);
@@ -862,7 +877,7 @@ function renderDashboard(){
         ${est ? `<div class="splitbar" role="img" aria-label="Essential ${money(es.essential)}, non-essential ${money(es.nonEssential)}"><div style="width:${es.essential/est*100}%;background:var(--s1)"></div><div style="width:${es.nonEssential/est*100}%;background:var(--s2)"></div></div>
         <div class="legend" style="margin-top:8px"><span><i style="background:var(--s1)"></i>Essential ${money(es.essential)} (${Math.round(es.essential/est*100)}%)</span><span><i style="background:var(--s2)"></i>Non-essential ${money(es.nonEssential)} (${Math.round(es.nonEssential/est*100)}%)</span></div>` : '<p class="muted small">No spending recorded this month.</p>'}
         <h3 style="margin-top:16px">Income this month</h3>
-        ${inc.items.length ? inc.items.map(i=>`<div class="cashline"><span>${esc(i.source)}, ${esc(dayMonth(i.date))}${i.estimated?' <span class="badge warn">estimate</span>':''}</span><strong>${money(i.amount)}</strong></div>`).join('') : '<p class="muted small">No income dated this month.</p>'}
+        ${inc.items.length ? inc.items.map(i=>`<div class="cashline"><span>${esc(i.source)}, ${esc(dayMonth(i.date))}${i.estimated?' <span class="badge warn">estimate</span>':''}${i.irregular?' <span class="badge">irregular</span>':''}</span><strong>${money(i.amount)}</strong></div>`).join('') : '<p class="muted small">No income dated this month.</p>'}
       </div>
     </div>
     <div class="card chart"><h3>Planned vs. actual by category</h3>
@@ -1042,7 +1057,7 @@ function renderBudget(){
         <tfoot>
           <tr class="${stT}"><td>Total spending</td><td>${money(tp)}</td><td>${money(ta)}</td><td class="${tp-ta<0?'neg':''}">${money(tp-ta)}</td><td>${tp?Math.round(ta/tp*100)+'%':'—'}</td><td></td></tr>
           <tr><td>Planned savings &amp; debt</td><td>${money(ts)}</td><td colspan="4"></td></tr>
-          <tr><td>Total plan</td><td>${money(tp+ts)}</td><td colspan="4" class="muted small">Income this month: ${money(incomeForMonth(d.Income, mk).total)}</td></tr>
+          <tr><td>Total plan</td><td>${money(tp+ts)}</td><td colspan="4" class="muted small">Income this month: ${money(monthIncome(d, mk).total)}</td></tr>
         </tfoot></table></div>
       <p class="muted small">3-month average uses the three previous months and excludes bank fees, transfers and credit card payments.</p>
     </div>
@@ -1091,13 +1106,19 @@ function editCategory(i){
 /* ---------------- Income ---------------- */
 function renderIncome(){
   const d = D(), today = todayISO(), mk = monthOf(today), year = today.slice(0,4);
-  const monthTotal = incomeForMonth(d.Income, mk).total;
-  let annual = 0; for (let m=1;m<=12;m++) annual += incomeForMonth(d.Income, `${year}-${pad(m)}`).total;
+  const monthTotal = monthIncome(d, mk).total;
+  let annual = 0; for (let m=1;m<=12;m++) annual += monthIncome(d, `${year}-${pad(m)}`).total;
+  annual = round2(annual);
+  const irrAll = d.IrregularIncome || [];
+  const irrSources = [...new Set(irrAll.map(r=>r.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  const fq = (UI.irrFilter||'').trim().toLowerCase();
+  const irrList = irrAll.filter(r => !fq || String(r.source).toLowerCase().includes(fq)).sort((a,b)=> b.date.localeCompare(a.date) || String(a.source).localeCompare(String(b.source)));
+  const irrTotal = round2(irrList.reduce((t,r)=>t+(Number(r.amount)||0),0));
   $('#main').innerHTML = `
     <h2>Income</h2>
     <div class="tiles" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <div class="tile"><div class="k">This month (${esc(monthName(mk))})</div><div class="v">${money(monthTotal)}</div></div>
-      <div class="tile"><div class="k">This year (${year})</div><div class="v">${money(annual)}</div><div class="s">Recorded actuals plus scheduled amounts</div></div>
+      <div class="tile"><div class="k">This year (${year})</div><div class="v">${money(annual)}</div><div class="s">Scheduled sources plus recorded irregular payments</div></div>
     </div>
     <div class="card"><div class="row"><h3 style="margin:0">Sources</h3><span class="spacer"></span><button class="btn sm primary" id="addInc">Add source</button></div>
     <ul class="list">${d.Income.map(s => {
@@ -1110,7 +1131,22 @@ function renderIncome(){
         ${recent.length ? `<div class="sub" style="margin-top:6px">Record actual amount paid:</div>${recent.map(dt=>`<div class="row" style="margin-top:4px"><span class="small" style="min-width:110px">${esc(fmtDate(dt))}</span><input style="max-width:160px;min-height:40px" inputmode="decimal" data-actual="${esc(s.id)}" data-date="${dt}" value="${s.actuals&&s.actuals[dt]!==undefined?esc(s.actuals[dt]):''}" placeholder="${esc(Number(s.amount||0).toFixed(2))} est."></div>`).join('')}` : ''}
         </div><button class="btn sm" data-inc="${esc(s.id)}">Edit</button></li>`;
     }).join('') || '<li class="muted small">No income sources.</li>'}</ul>
-    <p class="muted small">Days past a short month's end fall on its last day (e.g. the 30th becomes Feb 28). Variable income uses the estimate until you record the actual amount.</p></div>`;
+    <p class="muted small">Days past a short month's end fall on its last day (e.g. the 30th becomes Feb 28). Variable income uses the estimate until you record the actual amount.</p></div>
+    <div class="card" id="irrCard"><div class="row"><h3 style="margin:0">Irregular income</h3><span class="spacer"></span><button class="btn sm primary" id="addIrr">Add irregular payment</button></div>
+      <p class="muted small">Only payments you record here count. There are no estimates or expected dates: a month with no records counts as $0.</p>
+      ${irrAll.length ? `<label class="f" style="margin-top:8px"><span>Filter by source</span><input type="search" id="irrFilter" list="irrSrcList" value="${esc(UI.irrFilter||'')}" placeholder="All sources"><datalist id="irrSrcList">${irrSources.map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>` : ''}
+      ${irrList.length ? `<ul class="list">${irrList.map(r=>`<li><div class="main"><div class="t" style="white-space:normal;overflow-wrap:anywhere">${esc(r.source)}</div><div class="sub">${esc(fmtDate(r.date))}${r.notes?' · '+esc(r.notes):''}</div></div><div class="amt">${money(r.amount)}</div><button class="btn sm" data-irr-edit="${esc(r.id)}">Edit</button><button class="btn sm danger" data-irr-del="${esc(r.id)}" aria-label="Delete">✕</button></li>`).join('')}</ul>
+        <div class="cashline"><strong>${irrList.length} payment${irrList.length===1?'':'s'}${fq?' (filtered)':''}</strong><strong>${money(irrTotal)}</strong></div>`
+        : `<p class="muted small">${irrAll.length ? 'No payments match this source.' : 'No irregular payments recorded yet.'}</p>`}
+    </div>`;
+  $('#addIrr').onclick = () => editIrregular(null);
+  const irf = $('#irrFilter');
+  if (irf){ let t; irf.addEventListener('input', e => { clearTimeout(t); t = setTimeout(()=>{ UI.irrFilter = e.target.value; renderIncome(); const f=$('#irrFilter'); f.focus(); f.setSelectionRange(f.value.length,f.value.length); }, 250); }); }
+  $('#main').querySelectorAll('[data-irr-edit]').forEach(b => b.onclick = () => editIrregular(b.dataset.irrEdit));
+  $('#main').querySelectorAll('[data-irr-del]').forEach(b => b.onclick = () => {
+    const i = irrAll.findIndex(r=>r.id===b.dataset.irrDel);
+    if (i>=0 && confirm(`Delete "${irrAll[i].source}" ${money(irrAll[i].amount)} (${fmtDate(irrAll[i].date)})?`)){ irrAll.splice(i,1); saveTables('IrregularIncome'); renderIncome(); toast('Payment deleted.'); }
+  });
   $('#addInc').onclick = () => editIncome(null);
   $('#main').querySelectorAll('[data-inc]').forEach(b => b.onclick = () => editIncome(b.dataset.inc));
   $('#main').querySelectorAll('[data-actual]').forEach(inp => inp.onchange = () => {
@@ -1118,6 +1154,25 @@ function renderIncome(){
     if (inp.value.trim()==='') delete s.actuals[inp.dataset.date];
     else { const v = parseMoney(inp.value); if (!isFinite(v)){ toast('Enter a valid amount.'); return; } s.actuals[inp.dataset.date] = v; }
     saveTables('Income'); renderIncome(); toast('Actual income recorded.');
+  });
+}
+function editIrregular(id){
+  const d = D(); d.IrregularIncome = d.IrregularIncome || [];
+  const r = id ? d.IrregularIncome.find(x=>x.id===id) : { date: todayISO(), source:'', amount:'', notes:'' };
+  if (!r) return;
+  const sources = [...new Set(d.IrregularIncome.map(x=>x.source).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+  openForm(id ? 'Edit irregular payment' : 'Add irregular payment', [
+    {name:'date', label:'Date received', type:'date'},
+    {name:'source', label:'Source', type:'text', list:sources},
+    {name:'amount', label:'Amount (MXN)', type:'money'},
+    {name:'notes', label:'Notes (optional)', type:'text'}
+  ], r, v => {
+    if (!isISO(v.date)) return 'Enter the date.';
+    const source = v.source.trim(); if (!source) return 'Enter the source, e.g. "Paulette Comisiones".';
+    const amount = parseMoney(v.amount); if (!(amount > 0)) return 'Enter an amount greater than zero.';
+    const row = normalizeRow('IrregularIncome', { id: r.id || uid('irr_'), date: v.date, source, amount, notes: v.notes.trim() });
+    if (id) Object.assign(r, row); else d.IrregularIncome.push(row);
+    saveTables('IrregularIncome'); render(); toast(id ? 'Payment updated.' : `Saved ${money(amount)} · ${source}`);
   });
 }
 function editIncome(id){
@@ -1270,7 +1325,7 @@ function openForm(title, fields, values, onSave, del){
     else if (f.type==='money') input = `<input ${common} inputmode="decimal" value="${v===''?'':esc(v)}" placeholder="$0.00">`;
     else if (f.type==='number') input = `<input ${common} type="number" inputmode="numeric" value="${esc(v)}">`;
     else if (f.type==='date') input = `<input ${common} type="date" value="${esc(v)}">`;
-    else input = `<input ${common} value="${esc(v)}"${f.inputmode?` inputmode="${f.inputmode}"`:''}${f.maxlength?` maxlength="${f.maxlength}"`:''}>`;
+    else input = `<input ${common} value="${esc(v)}"${f.inputmode?` inputmode="${f.inputmode}"`:''}${f.maxlength?` maxlength="${f.maxlength}"`:''}${f.list?` list="dl_${f.name}" autocomplete="off"`:''}>${f.list?`<datalist id="dl_${f.name}">${f.list.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`:''}`;
     return `<label class="f" data-field="${f.name}"><span>${esc(f.label)}</span>${input}</label>`;
   };
   form.innerHTML = `<h2>${esc(title)}</h2>${fields.map(fieldHtml).join('')}<div class="callout bad hidden" id="dlgErr"></div>
@@ -1287,9 +1342,10 @@ function openForm(title, fields, values, onSave, del){
 /* ============================================================
    BOOT
    ============================================================ */
-window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, nextIncome,
+window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   money, fmtDate, dayMonth, parseMoney, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
+if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
 
 function boot(){
   Store.load();

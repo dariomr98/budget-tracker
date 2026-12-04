@@ -14,7 +14,7 @@ iframe{display:none}
 </head>
 <body>
 <h1>Budget Tracker: automated tests</h1>
-<p>Runs the app's own functions (loaded from <code>index.html?test</code>) against fixed sample data. Nothing is read from or written to Google.</p>
+<p>Runs the app's own functions (loaded from <code>index.html?test</code>) against fixed sample data. Nothing is read from or written to Google, and the tests use their own storage space, so your real data on this device is never touched.</p>
 <div id="sum">Running…</div>
 <table><thead><tr><th>Group</th><th>Test</th><th>Result</th></tr></thead><tbody id="out"></tbody></table>
 <iframe id="app" src="index.html?test"></iframe>
@@ -27,7 +27,7 @@ function check(group, name, actual, expected){
 }
 function ok(group, name, cond, detail){ results.push({ group, name, pass: !!cond, detail: detail || String(!!cond) }); }
 
-function run(BT){
+async function run(BT, win){
   const bancomer = { id:'card_bancomer', name:'Bancomer', cutoff_day:3, payment_day:23, payment_window_days:0 };
   const amex = { id:'card_amex', name:'Amex', cutoff_day:23, payment_day:12, payment_window_days:1 };
   const sd = (date, card) => BT.statementDates(date, card);
@@ -218,6 +218,107 @@ function run(BT){
   check(G11, 'Comisiones starts at $0, variable, 15th', (({amount,variable,payment_days})=>({amount,variable,payment_days}))(def.Income[1]), { amount:0, variable:'Yes', payment_days:'15' });
   check(G11, 'Salary on the 15th and 30th', def.Income[0].payment_days, '15,30');
   check(G11, 'No expenses or budget seeded', [def.Expenses.length, def.Budget.length], [0,0]);
+  check(G11, 'IrregularIncome starts empty (no estimates, no placeholder rows)', def.IrregularIncome, []);
+
+  // ---- Irregular income
+  const G12 = 'Irregular income';
+  const di = BT.defaultData();
+  di.Income = [salary, com];
+  di.Budget = [{ month:'2026-11', category:'Fondo de Emergencia', planned:2000 }];
+  di.IrregularIncome = [
+    BT.normalizeRow('IrregularIncome', { id:'i1', date:'2026-11-03', source:'Paulette Comisiones', amount:1500, notes:'' }),
+    BT.normalizeRow('IrregularIncome', { id:'i2', date:'2026-11-28', source:'Paulette Comisiones', amount:2250.5, notes:'bono' }),
+    BT.normalizeRow('IrregularIncome', { id:'i3', date:'2026-12-01', source:'Venta', amount:800, notes:'' }),
+    BT.normalizeRow('IrregularIncome', { id:'i4', date:'2027-01-10', source:'Venta', amount:999, notes:'' }),
+  ];
+  check(G12, 'Month with no records = $0', BT.irregularForMonth(di, '2026-10').total, 0);
+  check(G12, 'Month with no records has no rows (nothing pending, no "est.")', BT.irregularForMonth(di, '2026-10').items.length, 0);
+  check(G12, 'Two records in the same month are added', BT.irregularForMonth(di, '2026-11').total, 3750.5);
+  check(G12, 'December record does not count in November', BT.irregularForMonth(di, '2026-11').items.map(r=>r.id), ['i1','i2']);
+  check(G12, 'December record counts in December', BT.irregularForMonth(di, '2026-12').total, 800);
+  check(G12, 'Month income = scheduled sources + irregular (Nov)', BT.monthIncome(di, '2026-11').total, 46200 + 3750.5);
+  check(G12, 'Irregular rows are never estimates', BT.monthIncome(di, '2026-11').items.filter(i=>i.irregular).map(i=>i.estimated), [false,false]);
+  const sI = BT.monthSummary(di, '2026-11');
+  check(G12, 'Dashboard income (Nov) includes irregular', sI.income, 49950.5);
+  check(G12, 'Unallocated cash includes irregular income', sI.unallocated, Math.round((49950.5 - 0 - 2000)*100)/100);
+  check(G12, 'Dashboard income (Dec) includes only the Dec record', BT.monthSummary(di, '2026-12').income, 45000 + 800);
+  let yr = 0; for (let m=1;m<=12;m++) yr += BT.monthIncome(di, '2026-'+String(m).padStart(2,'0')).total;
+  let yrSched = 0; for (let m=1;m<=12;m++) yrSched += BT.incomeForMonth(di.Income, '2026-'+String(m).padStart(2,'0')).total;
+  check(G12, 'This year = scheduled sources + 2026 records only (2027 record excluded)', Math.round((yr - yrSched)*100)/100, 4550.5);
+  const ccsv = BT.importCSV(BT.exportCSV(di));
+  check(G12, 'CSV backup round trip keeps irregular income', ccsv.IrregularIncome.map(r=>[r.id,r.date,r.source,r.amount,r.notes]), di.IrregularIncome.map(r=>[r.id,r.date,r.source,r.amount,r.notes]));
+  check(G12, 'Restoring an older backup (no IrregularIncome rows) leaves the table alone', Object.keys(BT.importCSV('table,id,date\r\nExpenses,x,2026-11-01\r\n')), ['Expenses']);
+  check(G12, 'Merge keeps irregular records from both sides by id', BT.mergeData({ IrregularIncome:[{id:'a'}] }, { IrregularIncome:[{id:'a'},{id:'b'}] }).IrregularIncome.map(x=>x.id), ['a','b']);
+
+  // Dashboard screen shows the record in the right month (rendered in the app frame)
+  const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty };
+  const pad2 = n => String(n).padStart(2,'0'), now = new Date();
+  const curMk = `${now.getFullYear()}-${pad2(now.getMonth()+1)}`, prevMk = BT.addMonths(curMk, -1);
+  const dd = BT.defaultData();
+  dd.IrregularIncome = [
+    BT.normalizeRow('IrregularIncome', { id:'u1', date: curMk+'-02', source:'Paulette Comisiones', amount:1234.56 }),
+    BT.normalizeRow('IrregularIncome', { id:'u2', date: prevMk+'-20', source:'Venta garage', amount:777 }),
+  ];
+  St.data = dd; St.dirty = {};
+  win.location.hash = '#dashboard'; BT.render();
+  const txtCur = doc.querySelector('#main').textContent;
+  ok(G12, 'Dashboard (current month): Income tile shows $1,234.56', /Income\$1,234\.56/.test(txtCur.replace(/\s+/g,'')), txtCur.match(/Income\s*\$[\d,.]+/)?.[0]);
+  ok(G12, 'Dashboard (current month): listed as irregular, previous month record absent', txtCur.includes('Paulette Comisiones') && txtCur.includes('irregular') && !txtCur.includes('Venta garage'));
+  doc.querySelector('[data-mprev="dash"]').click();
+  const txtPrev = doc.querySelector('#main').textContent;
+  ok(G12, 'Dashboard (previous month): shows $777.00 from Venta garage only', txtPrev.includes('Venta garage') && txtPrev.includes('$777.00') && !txtPrev.includes('Paulette Comisiones'));
+  doc.querySelector('[data-mnext="dash"]').click();
+  win.location.hash = '#income'; BT.render();
+  const txtInc = doc.querySelector('#irrCard').textContent;
+  ok(G12, 'Income screen lists both records, newest first', txtInc.indexOf('Paulette Comisiones') < txtInc.indexOf('Venta garage') && txtInc.includes('$2,011.56'));
+  ok(G12, 'Income screen: no "est." text in the irregular section', !/est\./.test(txtInc));
+  St.data = keep.data; St.dirty = keep.dirty;
+
+  // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
+  const G13 = 'Sync safety: new tab only';
+  const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;
+  const OLD_TABS = ['Expenses','Categories','Budget','Income','Cards','ImportLog'];
+  const saved = { data: St.data, dirty: St.dirty, sheet: L.get('sheetId', null), checked: Sy.checked, fetch: win.fetch };
+  const fixture = BT.defaultData();
+  fixture.Expenses = [ BT.normalizeRow('Expenses', { id:'e1', date:'2026-11-01', cash_date:'2026-11-01', category:'Supermercado', payment_method:'Debit Card', amount:100, status:'Counted' }) ];
+  async function scenario(tabs, dirty){
+    const calls = [];
+    win.fetch = async (url, opts={}) => {
+      const u = String(url); calls.push({ url:u, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+      const body = u.includes('?fields=sheets.properties.title') ? { sheets: tabs.map(t=>({ properties:{ title:t } })) } : {};
+      return new Response(JSON.stringify(body), { status:200, headers:{ 'Content-Type':'application/json' } });
+    };
+    St.data = JSON.parse(JSON.stringify(fixture)); St.dirty = dirty; Sy.checked = false;
+    L.set('sheetId', 'TEST_SHEET_ID'); Au.token = 'test-only'; Au.exp = Date.now() + 3600e3;
+    const id = await Sy.ensureSheet(); await Sy.push(id);
+    return { id, calls };
+  }
+  const writesOf = calls => calls.filter(c=>/values:batchUpdate$/.test(c.url)).flatMap(c=>c.body.data.map(x=>x.range));
+  const clearsOf = calls => calls.filter(c=>/values:batchClear$/.test(c.url)).flatMap(c=>c.body.ranges);
+  const structOf = calls => calls.filter(c=>/:batchUpdate$/.test(c.url) && !/values:/.test(c.url)).flatMap(c=>c.body.requests);
+  try {
+    const a = await scenario(OLD_TABS, {});
+    check(G13, 'Keeps the same spreadsheet ID (no new sheet)', [a.id, L.get('sheetId', null)], ['TEST_SHEET_ID','TEST_SHEET_ID']);
+    check(G13, 'Never calls "create spreadsheet"', a.calls.filter(c=>c.method==='POST' && /\/spreadsheets$/.test(c.url)).length, 0);
+    check(G13, 'Only adds the IrregularIncome tab', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome']);
+    check(G13, 'Writes only IrregularIncome (headers)', writesOf(a.calls), ['IrregularIncome!A1']);
+    check(G13, 'Header row is id, date, source, amount, notes', a.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data[0].values[0], ['id','date','source','amount','notes']);
+    ok(G13, 'Clears nothing outside IrregularIncome', clearsOf(a.calls).every(r=>r.startsWith('IrregularIncome!')), JSON.stringify(clearsOf(a.calls)));
+    check(G13, 'Local expenses untouched', St.data.Expenses.map(e=>e.id), ['e1']);
+    const b = await scenario([...OLD_TABS, 'IrregularIncome'], {});
+    check(G13, 'Tab already exists: no structural changes, no writes', [structOf(b.calls).length, writesOf(b.calls).length, clearsOf(b.calls).length], [0,0,0]);
+    const c = await scenario([...OLD_TABS, 'IrregularIncome'], { Expenses: 1 });
+    check(G13, 'Offline queue unchanged: pending Expenses still pushed', writesOf(c.calls), ['Expenses!A1']);
+    check(G13, 'Offline queue cleared after push', St.pending(), 0);
+    const e = await scenario(OLD_TABS, { Expenses: 1 });
+    check(G13, 'Pending queue + missing tab: pushes the queued table and the new tab only', writesOf(e.calls).sort(), ['Expenses!A1','IrregularIncome!A1']);
+  } catch (err) {
+    ok(G13, 'Sync scenario ran', false, err.message);
+  } finally {
+    win.fetch = saved.fetch; Au.token = null; Au.exp = 0; Sy.checked = saved.checked;
+    if (saved.sheet === null) L.del('sheetId'); else L.set('sheetId', saved.sheet);
+    St.data = saved.data; St.dirty = saved.dirty; St.persist();
+  }
 
   // ---- Render
   const passed = results.filter(r=>r.pass).length;
@@ -229,8 +330,7 @@ function run(BT){
   window.__results = results;
 }
 document.getElementById('app').addEventListener('load', e => {
-  try { run(e.target.contentWindow.BT); }
-  catch (err) { document.getElementById('sum').textContent = 'Error: ' + err.message; document.title = 'ERROR'; window.__results = [{ group:'boot', name:'error', pass:false, detail: err.stack }]; }
+  run(e.target.contentWindow.BT, e.target.contentWindow).catch(err => { document.getElementById('sum').textContent = 'Error: ' + err.message; document.title = 'ERROR'; window.__results = [{ group:'boot', name:'error', pass:false, detail: err.stack }]; });
 });
 </script>
 </body>
