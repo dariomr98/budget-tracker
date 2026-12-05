@@ -947,7 +947,7 @@ function renderDashboard(){
       <div class="tile"><div class="k">Accrued spending</div><div class="v">${money(s.accrued)}</div><div class="s">By purchase date</div></div>
       <div class="tile"><div class="k">Cash flow</div><div class="v">${money(s.cashFlow)}</div><div class="s">By date money leaves the bank</div></div>
       <div class="tile"><div class="k">Unallocated cash</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">After ${money(s.plannedSavings)} planned savings</div></div>
-      <div class="tile" id="tilePlannedSavings"><div class="k">Ahorro planeado</div><div class="v">${s.plannedSavingsRate===null?'—':Math.round(s.plannedSavingsRate*100)+'%'}</div><div class="s">Según el plan del mes: Fondo, Diezmo, Otras metas y pagos extra a deuda, entre ingreso</div></div>
+      <div class="tile" id="tilePlannedSavings"><div class="k">Ahorro planeado</div><div class="v">${s.plannedSavingsRate===null?'—':Math.round(s.plannedSavingsRate*100)+'%'}</div><div class="s">${money(s.plannedSavings)} planeados · Fondo, Diezmo, Otras metas y pagos extra a deuda</div></div>
     </div>
     <div class="grid two">
       <div class="card"><h3>Cash flow breakdown</h3>

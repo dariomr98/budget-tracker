@@ -302,9 +302,9 @@ async function run(BT, win){
     du.Budget = [{ month: cm, category:'Diezmo', planned:500 }];
     St.data = du; St.dirty = {}; win.location.hash = '#dashboard'; BT.render();
     const tile = () => [...doc.querySelector('#tilePlannedSavings').children].map(e => e.textContent.trim()).join(' ');
-    ok(G14, 'Dashboard tile with income 0 shows "—"', /^Ahorro planeado — Según el plan del mes: /.test(tile()), tile());
+    ok(G14, 'Dashboard tile with income 0 shows "—"', /^Ahorro planeado — \$500\.00 planeados · /.test(tile()), tile());
     du.IrregularIncome = [BT.normalizeRow('IrregularIncome', { id:'r1', date: cm+'-01', source:'Test', amount:2000 })]; BT.render();
-    ok(G14, 'Dashboard tile: $500 ÷ $2,000 = 25%', /^Ahorro planeado 25% Según el plan del mes: Fondo, Diezmo, Otras metas y pagos extra a deuda, entre ingreso$/.test(tile()), tile());
+    ok(G14, 'Dashboard tile: $500 ÷ $2,000 = 25%', /^Ahorro planeado 25% \$500\.00 planeados · Fondo, Diezmo, Otras metas y pagos extra a deuda$/.test(tile()), tile());
     St.data = keep.data; St.dirty = keep.dirty;
   }
 
