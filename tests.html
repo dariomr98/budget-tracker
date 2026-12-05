@@ -274,6 +274,40 @@ async function run(BT, win){
   ok(G12, 'Income screen: no "est." text in the irregular section', !/est\./.test(txtInc));
   St.data = keep.data; St.dirty = keep.dirty;
 
+  // ---- Ahorro real (real savings)
+  const G14 = 'Ahorro real';
+  const dr = BT.defaultData();
+  dr.Income = [salary, com];
+  dr.Expenses = d.Expenses.map(e => Object.assign({}, e));
+  dr.Budget = [
+    { month:'2026-11', category:'Fondo de Emergencia', planned:2000 },
+    { month:'2026-11', category:'Diezmo', planned:4620 },
+    { month:'2026-11', category:'Otras Metas de Ahorro', planned:1500 },
+    { month:'2026-11', category:'Pagos Extra a Deuda', planned:1000 },
+    { month:'2026-11', category:'Supermercado', planned:900 },
+    { month:'2026-12', category:'Diezmo', planned:9999 },
+  ];
+  const sr = BT.monthSummary(dr, '2026-11');
+  check(G14, 'Ahorro real = sum of the four savings lines (spending plans and other months excluded)', sr.realSavings, 2000 + 4620 + 1500 + 1000);
+  check(G14, 'Tasa = ahorro real ÷ ingreso del mes', Math.round(sr.realSavingsRate*10000)/10000, Math.round(9120/46200*10000)/10000);
+  const dz = JSON.parse(JSON.stringify(dr)); dz.Income = []; dz.IrregularIncome = [];
+  check(G14, 'Income 0 → rate is null (shown as "—")', BT.monthSummary(dz, '2026-11').realSavingsRate, null);
+  check(G14, 'Cash flow unchanged by savings lines', [sr.cashFlow, BT.cashFlowTotal(dr, '2026-11')], [1550, BT.cashFlowTotal(d, '2026-11')]);
+  check(G14, 'Unallocated cash unchanged (income − cash flow − planned savings)', sr.unallocated, Math.round((46200 - 1550 - 9120)*100)/100);
+  check(G14, 'Previous savings-rate figure still computed as before', Math.round(sr.savingsRate*10000)/10000, Math.round((46200-1550)/46200*10000)/10000);
+  {
+    const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty };
+    const now = new Date(), cm = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+    const du = BT.defaultData(); du.Income = []; du.IrregularIncome = [];
+    du.Budget = [{ month: cm, category:'Diezmo', planned:500 }];
+    St.data = du; St.dirty = {}; win.location.hash = '#dashboard'; BT.render();
+    const tile = () => [...doc.querySelector('#tileRealSavings').children].map(e => e.textContent.trim()).join(' ');
+    ok(G14, 'Dashboard tile with income 0 shows "—"', /^Ahorro real — /.test(tile()), tile());
+    du.IrregularIncome = [BT.normalizeRow('IrregularIncome', { id:'r1', date: cm+'-01', source:'Test', amount:2000 })]; BT.render();
+    ok(G14, 'Dashboard tile: $500 ÷ $2,000 = 25%', /^Ahorro real 25% \$500\.00 · Fondo, Diezmo, Otras metas y pagos extra a deuda, entre ingreso$/.test(tile()), tile());
+    St.data = keep.data; St.dirty = keep.dirty;
+  }
+
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
   const G13 = 'Sync safety: new tab only';
   const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;
