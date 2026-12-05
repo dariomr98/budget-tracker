@@ -911,10 +911,12 @@ function lineChart(points){
   const y = v => T + (H-T-B) * (1 - v/ymax);
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly accrued spending and cash flow">`;
   for (let k=0;k<=4;k++){ const v=ymax*k/4; s += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${k?'var(--grid)':'var(--axis)'}"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${moneyShort(v)}</text>`; }
-  points.forEach((p,i) => s += `<text x="${x(i)}" y="${H-8}" text-anchor="middle">${esc(monthShort(p.mk))}</text>`);
+  const narrow = W < 520, last = points.length - 1, r = narrow ? 3.5 : 4.5;
+  // On narrow screens label every other month (always the current one); every point keeps its tooltip.
+  points.forEach((p,i) => { if (narrow && (last - i) % 2) return; const jan = p.mk.endsWith('-01') && i > 0; s += `<text x="${x(i)}" y="${H-8}" text-anchor="middle">${esc(monthShort(p.mk))}${jan ? ' ' + p.mk.slice(2,4) : ''}</text>`; });
   for (const [key,color] of [['accrued','var(--s1)'],['cash','var(--s2)']]){
     s += `<polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" points="${points.map((p,i)=>x(i)+','+y(p[key])).join(' ')}"/>`;
-    points.forEach((p,i) => s += `<circle cx="${x(i)}" cy="${y(p[key])}" r="4.5" fill="${color}" stroke="var(--surface)" stroke-width="2"><title>${esc(monthName(p.mk))}: ${key==='accrued'?'accrued spending':'cash flow'} ${money(p[key])}</title></circle>`);
+    points.forEach((p,i) => s += `<circle cx="${x(i)}" cy="${y(p[key])}" r="${r}" fill="${color}" stroke="var(--surface)" stroke-width="2"><title>${esc(monthName(p.mk))}: ${key==='accrued'?'accrued spending':'cash flow'} ${money(p[key])}</title></circle>`);
   }
   return s + '</svg>';
 }
@@ -927,7 +929,7 @@ function renderDashboard(){
   const es = essentialSplit(d, mk), est = es.essential + es.nonEssential;
   const by = accruedByCategory(d, mk);
   const rows = d.Categories.filter(c=>c.kind==='Expense').map(c=>({label:c.name, planned:plannedFor(d,mk,c.name), actual:by[c.name]||0})).filter(r=>r.planned||r.actual);
-  const pts = []; for (let i=5;i>=0;i--){ const m=addMonths(mk,-i); pts.push({mk:m, accrued:accruedTotal(d,m), cash:cashFlowTotal(d,m)}); }
+  const pts = []; for (let i=11;i>=0;i--){ const m=addMonths(mk,-i); pts.push({mk:m, accrued:accruedTotal(d,m), cash:cashFlowTotal(d,m)}); }
   const fees = bankFees(d, mk);
   const adv = advice(d, mk, today);
   const connected = LS.get('connected', false);
@@ -960,7 +962,7 @@ function renderDashboard(){
       <div class="legend"><span><i style="background:var(--s1)"></i>Planned</span><span><i style="background:var(--s2)"></i>Actual (accrued)</span><span><span class="over">▲</span> over plan</span></div>
       ${barChart(rows)}
     </div>
-    <div class="card chart"><h3>Monthly accrued spending and cash flow</h3>
+    <div class="card chart"><h3>Monthly accrued spending and cash flow · last 12 months</h3>
       <div class="legend"><span><i style="background:var(--s1)"></i>Accrued spending</span><span><i style="background:var(--s2)"></i>Cash flow</span></div>
       ${lineChart(pts)}
     </div>
