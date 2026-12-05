@@ -316,14 +316,18 @@ async function run(BT, win){
   Object.assign(ds.Cards[1], { last4:'1001', statement_balance:9653 });
   const cash0 = BT.cashFlowTotal(ds,'2026-11'), sum0 = BT.monthSummary(ds,'2026-11');
   check(G15, 'Month ended: Nov is not closable on Nov 30, closable on Dec 1', [BT.monthEnded('2026-11','2026-11-30'), BT.monthEnded('2026-11','2026-12-01')], [false, true]);
-  const snapN = BT.closeMonth(ds, '2026-11', '2026-12-02T10:00:00.000Z');
+  const snapN = BT.closeMonth(ds, '2026-11', '2026-12-02T10:00:00.000Z', { card_bancomer: 2950.5 });
   check(G15, 'Close saves one row for the month', ds.MonthSnapshots.map(r=>r.month), ['2026-11']);
   check(G15, 'Saved amounts: income (all sources, recorded only), accrued, cash flow, unallocated, planned savings, bank fees',
     (({income,income_estimates_excluded,accrued,cash_flow,unallocated,planned_savings,bank_fees})=>({income,income_estimates_excluded,accrued,cash_flow,unallocated,planned_savings,bank_fees}))(snapN),
     { income: 40000 + 6200 + 1500, income_estimates_excluded: 0, accrued: 1900, cash_flow: 1550, unallocated: 47700 - 1550 - 6620, planned_savings: 6620, bank_fees: 50 });
   check(G15, 'Saved accrued by category', snapN.categories, { 'Supermercado':1000, 'Transporte':200, 'Comisiones Bancarias':50, 'Compras':700 });
   check(G15, 'Saved income payments (salary ×2, Comisiones actual, irregular)', snapN.income_items.map(i=>[i.date,i.source,i.amount]), [['2026-11-15','Salary',20000],['2026-11-15','Comisiones',6200],['2026-11-20','Paulette Comisiones',1500],['2026-11-30','Salary',20000]]);
-  check(G15, 'Saved card balances at close (statement balance + purchases unpaid at month end)', snapN.cards.map(c=>[c.name,c.last4,c.statement_balance,c.unpaid]), [['Bancomer','2002',3120,700],['Amex','1001',9653,500]]);
+  check(G15, 'Close uses the captured statement balance, not the current one on Cards (current: 3120 / 9653)', snapN.cards.map(c=>[c.name,c.last4,c.statement_balance,c.unpaid]), [['Bancomer','2002',2950.5,700],['Amex','1001','sin capturar',500]]);
+  check(G15, 'Empty field → "sin capturar"; no fields at all → "sin capturar" for every card', BT.buildSnapshot(ds, '2026-11').cards.map(c=>c.statement_balance), ['sin capturar','sin capturar']);
+  check(G15, 'Captured $0.00 is kept as 0 (not "sin capturar")', BT.buildSnapshot(ds, '2026-11', null, { card_amex: 0 }).cards.map(c=>c.statement_balance), ['sin capturar', 0]);
+  check(G15, 'Statement closing date in the month (Bancomer 3, Amex 23)', snapN.cards.map(c=>c.statement_date), ['2026-11-03','2026-11-23']);
+  check(G15, 'Statement closing date clamps to a short month (cutoff 31 in Feb 2027)', BT.statementCloseIn({ cutoff_day:31 }, '2027-02'), '2027-02-28');
   const rowArr = BT.toRowArray('MonthSnapshots', snapN), snapBack = BT.rowsToObjects('MonthSnapshots', [BT.TABLES.MonthSnapshots, rowArr])[0];
   check(G15, 'Sheet row round trip rebuilds the same photo', snapBack, snapN);
   const snapD = BT.buildSnapshot(ds, '2026-12');
@@ -357,7 +361,7 @@ async function run(BT, win){
   {
     const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty, confirm: win.confirm, A: null };
     const n0 = new Date(), cm = `${n0.getFullYear()}-${String(n0.getMonth()+1).padStart(2,'0')}`, pm = BT.addMonths(cm, -1), ppm = BT.addMonths(cm, -2);
-    const du = BT.defaultData(); du.Income = []; du.IrregularIncome = [ BT.normalizeRow('IrregularIncome', { id:'u1', date: pm+'-10', source:'Test', amount:10000 }) ];
+    const du = BT.defaultData(); du.Cards[0].statement_balance = 7777; du.Cards[1].statement_balance = 8888; du.Income = []; du.IrregularIncome = [ BT.normalizeRow('IrregularIncome', { id:'u1', date: pm+'-10', source:'Test', amount:10000 }) ];
     du.Expenses = [ { id:'u2', date: pm+'-05', cash_date: pm+'-05', category:'Supermercado', subcategory:'', description:'x', payment_method:'Debit Card', amount:1200, essential:'Yes', card_id:'', status:'Counted', notes:'', updated_at:'' } ];
     St.data = du; St.dirty = {}; let asked = 0; win.confirm = () => { asked++; return true; };
     win.location.hash = '#dashboard';
@@ -368,16 +372,30 @@ async function run(BT, win){
     const btn = doc.querySelector('#closeMonth');
     ok(G15, 'Dashboard: "Cerrar mes" is enabled for last month', btn && !btn.disabled);
     btn.click();
-    check(G15, 'Dashboard: close asks for confirmation and saves the photo', [asked, (St.data.MonthSnapshots||[]).map(r=>[r.month, r.income, r.accrued]), St.dirty.MonthSnapshots > 0], [1, [[pm, 10000, 1200]], true]);
+    const dlg = doc.querySelector('#dlg'), fm = doc.querySelector('#dlgForm');
+    ok(G15, 'Dashboard: closing asks for one statement balance per card', dlg.open && fm.querySelector('#fld_bal_card_bancomer') && fm.querySelector('#fld_bal_card_amex') && /corte el/.test(fm.textContent), fm.textContent.replace(/\s+/g,' ').slice(0,200));
+    check(G15, 'Dashboard: fields start empty (the current Cards balance is not prefilled)', [fm.querySelector('#fld_bal_card_bancomer').value, fm.querySelector('#fld_bal_card_amex').value], ['','']);
+    fm.querySelector('#fld_bal_card_bancomer').value = '3,120.50'; fm.querySelector('#fld_bal_card_amex').value = '0';
+    fm.requestSubmit();
+    check(G15, 'Dashboard: close asks for confirmation and saves the photo', [asked, dlg.open, (St.data.MonthSnapshots||[]).map(r=>[r.month, r.income, r.accrued]), St.dirty.MonthSnapshots > 0], [1, false, [[pm, 10000, 1200]], true]);
+    check(G15, 'Dashboard: saves the captured balances, not the current ones (7777 / 8888)', St.data.MonthSnapshots[0].cards.map(c=>c.statement_balance), [3120.5, 0]);
+    doc.querySelectorAll('#snapCard details').forEach(x => x.open = true);
+    const rowsTxt = [...doc.querySelectorAll('#snapCard [data-snapcard]')].map(r => [...r.querySelectorAll('.t, .cashline > *')].map(x => x.textContent.replace(/\s+/g,' ').trim()).join(' '));
+    ok(G15, 'Card label: "Compras registradas pendientes de pago" (no "sin pagar")', rowsTxt.length === 2 && rowsTxt.every(t => /Compras registradas pendientes de pago: \$0\.00/.test(t)) && !/sin pagar/.test(doc.querySelector('#snapCard').textContent), JSON.stringify(rowsTxt));
+    ok(G15, 'Card label: a $0.00 statement shows "Saldo del estado de cuenta (corte …): $0.00"', /^Amex Saldo del estado de cuenta \(corte \d+ de [a-z]+\): \$0\.00 /.test(rowsTxt[1]) && /Saldo del estado de cuenta \(corte \d+ de [a-z]+\): \$3,120\.50/.test(rowsTxt[0]), JSON.stringify(rowsTxt));
     ok(G15, 'Dashboard: no warning right after closing', !doc.querySelector('#snapWarn'));
     St.data.Expenses[0].amount = 1500; BT.render();
     const w = doc.querySelector('#snapWarn');
     ok(G15, 'Dashboard: warning appears when the month\'s data change', w && /Los datos actuales cambiaron desde el cierre/.test(w.textContent) && doc.querySelector('#recloseMonth'), w ? w.textContent.replace(/\s+/g,' ') : 'no warning');
     ok(G15, 'Dashboard: the photo still shows the closed amount', /Gasto devengado\s*\$1,200\.00/.test(doc.querySelector('#snapCard .snapgrid').textContent));
     win.confirm = () => false; doc.querySelector('#recloseMonth').click();
-    ok(G15, 'Dashboard: cancelling "Volver a cerrar" keeps the old photo', St.data.MonthSnapshots[0].accrued === 1200 && doc.querySelector('#snapWarn'));
+    check(G15, 'Dashboard: "Volver a cerrar" prefills the balances captured before', [fm.querySelector('#fld_bal_card_bancomer').value, fm.querySelector('#fld_bal_card_amex').value], ['3120.50','0.00']);
+    fm.requestSubmit(); doc.querySelector('#dlgCancel').click();
+    ok(G15, 'Dashboard: cancelling "Volver a cerrar" keeps the old photo', St.data.MonthSnapshots[0].accrued === 1200 && doc.querySelector('#snapWarn') && !dlg.open);
     win.confirm = () => true; doc.querySelector('#recloseMonth').click();
+    fm.querySelector('#fld_bal_card_amex').value = ''; fm.requestSubmit();
     ok(G15, 'Dashboard: "Volver a cerrar" updates the photo and clears the warning', St.data.MonthSnapshots[0].accrued === 1500 && !doc.querySelector('#snapWarn'));
+    check(G15, 'Dashboard: an emptied field is saved as "sin capturar"', St.data.MonthSnapshots[0].cards.map(c=>c.statement_balance), [3120.5, 'sin capturar']);
     win.location.hash = '#budget'; await new Promise(r => setTimeout(r, 30)); BT.render();
     const selA = doc.querySelector('#cmpA');
     selA.value = ppm; selA.dispatchEvent(new win.Event('change'));

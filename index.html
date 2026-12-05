@@ -205,6 +205,11 @@ dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;pos
 .snapgrid .v{font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 details.more{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
 details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--gold);font-weight:600;font-size:.92rem}
+.snapcardrow{padding:8px 0;border-bottom:1px solid var(--line)}
+.snapcardrow:last-child{border-bottom:0}
+.snapcardrow .t{font-weight:600;margin-bottom:2px}
+.snapcardrow .cashline{border-bottom:0;padding:4px 0}
+.snapcardrow .cashline span{min-width:0}
 .cmpsel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .cmpsel label{margin:0;min-width:0}
 .cmprow{padding:10px 0;border-bottom:1px solid var(--line)}
@@ -484,9 +489,16 @@ function monthEnd(mk){ const [y,m] = mk.split('-').map(Number); return `${mk}-${
 /** A month can be closed once it is over: every day of it is before today. */
 function monthEnded(mk, today){ return mk < monthOf(today); }
 /** Builds the month's photo. Income = recorded payments only (scheduled sources with a fixed or recorded amount, plus irregular
-    records); estimates of variable sources are left out. Card balance = the statement balance stored on the card when closing,
-    plus recorded purchases made by the end of the month and paid after it. */
-function buildSnapshot(d, mk, closedAt){
+    records); estimates of variable sources are left out. Cards: the statement balance the user types when closing (the statement
+    that closes in that month), or "sin capturar" if left empty, never the current value on Cards; plus recorded purchases made by
+    the end of the month and paid after it. */
+const NOT_CAPTURED = 'sin capturar';
+/** Statement closing date of a card inside month mk (its cutoff day, or the last day of a short month). */
+function statementCloseIn(card, mk){
+  const cut = Number(card.cutoff_day); if (!(cut>=1 && cut<=31)) return '';
+  const [y,m] = mk.split('-').map(Number); return fmtYMD(clampDay(y, m-1, cut));
+}
+function buildSnapshot(d, mk, closedAt, balances){
   const inc = monthIncome(d, mk), real = inc.items.filter(i => !i.estimated);
   const income = round2(real.reduce((t,i)=>t+(Number(i.amount)||0),0));
   const cash = cashFlowTotal(d, mk), sav = plannedSavings(d, mk), end = monthEnd(mk);
@@ -497,7 +509,9 @@ function buildSnapshot(d, mk, closedAt){
     bank_fees: round2(bankFees(d, mk).reduce((t,e)=>t+Number(e.amount||0),0)),
     categories: accruedByCategory(d, mk),
     income_items: real.map(i => ({ date:i.date, source:i.source, amount:round2(i.amount), irregular: !!i.irregular })),
-    cards: d.Cards.map(c => ({ id:c.id, name:c.name, last4:c.last4, statement_balance:c.statement_balance, minimum_payment:c.minimum_payment, no_interest_payment:c.no_interest_payment,
+    cards: d.Cards.map(c => ({ id:c.id, name:c.name, last4:c.last4, statement_date: statementCloseIn(c, mk),
+      statement_balance: (balances && typeof balances[c.id] === 'number' && isFinite(balances[c.id])) ? round2(balances[c.id]) : NOT_CAPTURED,
+      minimum_payment:c.minimum_payment, no_interest_payment:c.no_interest_payment,
       unpaid: round2(d.Expenses.filter(e => counted(e) && e.payment_method==='Credit Card' && e.card_id===c.id && isISO(e.date) && e.date <= end && String(e.cash_date) > end).reduce((t,e)=>t+Number(e.amount||0),0)) }))
   };
 }
@@ -512,12 +526,12 @@ function snapshotChanges(stored, d){
   for (const c of [...cats].sort((a,b)=>a.localeCompare(b,'es'))) if (round2((stored.categories||{})[c]) !== round2(cur.categories[c])) out.push(c);
   const key = items => JSON.stringify((Array.isArray(items)?items:[]).map(i => [i.date, i.source, round2(i.amount)]).sort());
   if (key(stored.income_items) !== key(cur.income_items) && !out.includes('Ingreso real')) out.push('Pagos de ingreso');
-  for (const c of (Array.isArray(stored.cards)?stored.cards:[])){ const n = cur.cards.find(x => x.id === c.id); if (n && round2(n.unpaid) !== round2(c.unpaid)) out.push('Compras sin pagar · ' + c.name); }
+  for (const c of (Array.isArray(stored.cards)?stored.cards:[])){ const n = cur.cards.find(x => x.id === c.id); if (n && round2(n.unpaid) !== round2(c.unpaid)) out.push('Compras registradas pendientes de pago · ' + c.name); }
   return out;
 }
 /** Saves (or replaces) the photo of a month in d.MonthSnapshots. Returns the stored row. */
-function closeMonth(d, mk, closedAt){
-  const row = normalizeRow('MonthSnapshots', buildSnapshot(d, mk, closedAt));
+function closeMonth(d, mk, closedAt, balances){
+  const row = normalizeRow('MonthSnapshots', buildSnapshot(d, mk, closedAt, balances));
   d.MonthSnapshots = (d.MonthSnapshots||[]).filter(r => r.month !== mk).concat([row]).sort((a,b)=>a.month.localeCompare(b.month));
   return row;
 }
@@ -1085,7 +1099,6 @@ function snapshotCard(d, mk, today){
   }
   const ch = snapshotChanges(snap, d), cats = Object.entries(snap.categories||{}).filter(([,v])=>v).sort((a,b)=>b[1]-a[1]);
   const cards = Array.isArray(snap.cards) ? snap.cards : [], items = Array.isArray(snap.income_items) ? snap.income_items : [];
-  const v = x => x===''||x===undefined||x===null ? '—' : money(x);
   return `<div class="card" id="snapCard"><div class="row"><h3 style="margin:0">Foto del mes · cerrado</h3><span class="spacer"></span><a class="btn sm" href="#budget?cmp">Comparar meses</a></div>
     <p class="muted small" style="margin:4px 0 8px">${esc(name)} · cerrado el ${esc(new Date(snap.closed_at).toLocaleDateString('es-MX',{day:'numeric',month:'short',year:'numeric'}))}. Estos montos no se recalculan.</p>
     ${ch.length ? `<div class="callout warn" id="snapWarn"><strong>Los datos actuales cambiaron desde el cierre</strong><div class="small">Cambió: ${esc(ch.join(', '))}</div><div class="row" style="margin-top:8px"><button class="btn sm" id="recloseMonth">Volver a cerrar</button></div></div>` : ''}
@@ -1103,16 +1116,37 @@ function snapshotCard(d, mk, today){
     <details class="more"><summary>Ingreso registrado (${items.length})</summary>
       ${items.length ? items.map(i=>`<div class="cashline"><span>${esc(i.source)}, ${esc(dayMonth(i.date))}${i.irregular?' <span class="badge">irregular</span>':''}</span><strong>${money(i.amount)}</strong></div>`).join('') : '<p class="muted small">Sin pagos registrados.</p>'}</details>
     <details class="more"><summary>Tarjetas al cierre (${cards.length})</summary>
-      ${cards.map(c=>`<div class="cashline"><span>${esc(c.name)}${c.last4?' ••'+esc(c.last4):''}<br><span class="muted small">Saldo del estado de cuenta ${v(c.statement_balance)}</span></span><strong title="Compras registradas hasta fin de mes que se pagan después">${money(c.unpaid)}<br><span class="muted small" style="font-weight:400">sin pagar</span></strong></div>`).join('') || '<p class="muted small">Sin tarjetas.</p>'}</details>
+      ${cards.map(c=>`<div class="snapcardrow" data-snapcard="${esc(c.id)}"><div class="t">${esc(c.name)}${c.last4?' ••'+esc(c.last4):''}</div>
+        <div class="cashline"><span>Saldo del estado de cuenta${isISO(c.statement_date)?` (corte ${esc(dayMonth(c.statement_date))})`:''}:</span><strong>${typeof c.statement_balance==='number' ? money(c.statement_balance) : esc(NOT_CAPTURED)}</strong></div>
+        <div class="cashline"><span>Compras registradas pendientes de pago:</span><strong>${money(c.unpaid)}</strong></div></div>`).join('') || '<p class="muted small">Sin tarjetas.</p>'}</details>
   </div>`;
 }
 function bindSnapshotCard(d, mk, today){
+  const finish = (again, balances) => {
+    const p = buildSnapshot(d, mk, null, balances);
+    const msg = `${again ? '¿Volver a cerrar' : '¿Cerrar'} ${cap(monthName(mk))}?\n\n${again ? 'La foto guardada se reemplaza con los datos actuales:' : 'Se guarda esta foto del mes en la pestaña MonthSnapshots de tu hoja:'}\nIngreso real ${money(p.income)}\nGasto devengado ${money(p.accrued)}\nFlujo de caja ${money(p.cash_flow)}\nDinero no asignado ${money(p.unallocated)}\nAhorro planeado ${money(p.planned_savings)}${p.cards.length ? '\n\nSaldo del estado de cuenta:\n' + p.cards.map(c => `${c.name} ${typeof c.statement_balance==='number' ? money(c.statement_balance) : NOT_CAPTURED}`).join('\n') : ''}${p.income_estimates_excluded ? `\n\nNo incluye ${money(p.income_estimates_excluded)} de ingreso estimado.` : ''}`;
+    if (!confirm(msg)) return false;
+    closeMonth(d, mk, null, balances); saveTables('MonthSnapshots'); render(); toast(again ? 'Foto del mes actualizada.' : 'Mes cerrado.');
+    return true;
+  };
+  /** Asks for each card's statement balance for the statement that closes in this month (one field per card). Empty = "sin capturar". */
   const doClose = again => {
     if (!monthEnded(mk, today)) return;
-    const p = buildSnapshot(d, mk);
-    const msg = `${again ? '¿Volver a cerrar' : '¿Cerrar'} ${cap(monthName(mk))}?\n\n${again ? 'La foto guardada se reemplaza con los datos actuales:' : 'Se guarda esta foto del mes en la pestaña MonthSnapshots de tu hoja:'}\nIngreso real ${money(p.income)}\nGasto devengado ${money(p.accrued)}\nFlujo de caja ${money(p.cash_flow)}\nDinero no asignado ${money(p.unallocated)}\nAhorro planeado ${money(p.planned_savings)}${p.income_estimates_excluded ? `\n\nNo incluye ${money(p.income_estimates_excluded)} de ingreso estimado.` : ''}`;
-    if (!confirm(msg)) return;
-    closeMonth(d, mk); saveTables('MonthSnapshots'); render(); toast(again ? 'Foto del mes actualizada.' : 'Mes cerrado.');
+    if (!d.Cards.length){ finish(again, {}); return; }
+    const old = snapshotFor(d, mk), prev = {};
+    if (again && old && Array.isArray(old.cards)) for (const c of old.cards) if (typeof c.statement_balance === 'number') prev['bal_'+c.id] = c.statement_balance.toFixed(2);
+    const fields = d.Cards.map(c => { const sd = statementCloseIn(c, mk); return { name:'bal_'+c.id, type:'money', label:`${cardLabel(c)} · saldo del estado de cuenta${sd ? ' con corte el ' + fmtDate(sd) : ''}` }; });
+    openForm(`${again ? 'Volver a cerrar' : 'Cerrar'} ${cap(monthName(mk))}`, fields, prev, v => {
+      const balances = {};
+      for (const c of d.Cards){
+        const raw = String(v['bal_'+c.id] ?? '').trim(); if (raw === '') continue;
+        const n = parseMoney(raw); if (!isFinite(n)) return `Saldo no válido para ${c.name}. Déjalo vacío para guardar "${NOT_CAPTURED}".`;
+        balances[c.id] = n;
+      }
+      if (!finish(again, balances)) return 'Cierre cancelado. Cambia los saldos o cancela.';
+    });
+    const fm = $('#dlgForm'), sub = fm && fm.querySelector('button[type=submit]'); if (sub) sub.textContent = again ? 'Volver a cerrar' : 'Cerrar mes';
+    if (fm && !fm.querySelector('.dlgnote')) fm.querySelector('h2').insertAdjacentHTML('afterend', `<p class="muted small dlgnote">Captura el saldo del estado de cuenta de cada tarjeta que corresponde a este mes. Si dejas un campo vacío se guarda “${NOT_CAPTURED}”; no se usa el saldo actual de Cards.</p>`);
   };
   const c = $('#closeMonth'); if (c) c.onclick = () => doClose(false);
   const r = $('#recloseMonth'); if (r) r.onclick = () => doClose(true);
@@ -1608,7 +1642,7 @@ function openForm(title, fields, values, onSave, del){
    ============================================================ */
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
-  buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded,
+  buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
   money, fmtDate, dayMonth, parseMoney, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
 
