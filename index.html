@@ -450,10 +450,9 @@ function monthSummary(d, mk){
     income, accrued: accruedTotal(d, mk), cashFlow: cash, plannedSavings: sav,
     unallocated: round2(income - cash - sav),
     savingsRate: income > 0 ? (income - cash) / income : null,
-    // Ahorro real: planned amounts of the savings/debt lines (Fondo de Emergencia, Diezmo, Otras Metas de Ahorro,
-    // Pagos Extra a Deuda). Budget stores planned amounts only, so planned is used as the contributed amount.
-    realSavings: sav,
-    realSavingsRate: income > 0 ? sav / income : null,
+    // Ahorro planeado: plannedSavings (above) is the planned amount of the savings/debt lines (Fondo de Emergencia,
+    // Diezmo, Otras Metas de Ahorro, Pagos Extra a Deuda); this is that amount ÷ income of the month.
+    plannedSavingsRate: income > 0 ? sav / income : null,
     bankFees: round2(bankFees(d, mk).reduce((t,e)=>t+Number(e.amount||0),0))
   };
 }
@@ -948,7 +947,7 @@ function renderDashboard(){
       <div class="tile"><div class="k">Accrued spending</div><div class="v">${money(s.accrued)}</div><div class="s">By purchase date</div></div>
       <div class="tile"><div class="k">Cash flow</div><div class="v">${money(s.cashFlow)}</div><div class="s">By date money leaves the bank</div></div>
       <div class="tile"><div class="k">Unallocated cash</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">After ${money(s.plannedSavings)} planned savings</div></div>
-      <div class="tile" id="tileRealSavings"><div class="k">Ahorro real</div><div class="v">${s.realSavingsRate===null?'—':Math.round(s.realSavingsRate*100)+'%'}</div><div class="s">${money(s.realSavings)} · Fondo, Diezmo, Otras metas y pagos extra a deuda, entre ingreso</div></div>
+      <div class="tile" id="tilePlannedSavings"><div class="k">Ahorro planeado</div><div class="v">${s.plannedSavingsRate===null?'—':Math.round(s.plannedSavingsRate*100)+'%'}</div><div class="s">Según el plan del mes: Fondo, Diezmo, Otras metas y pagos extra a deuda, entre ingreso</div></div>
     </div>
     <div class="grid two">
       <div class="card"><h3>Cash flow breakdown</h3>
