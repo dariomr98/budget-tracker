@@ -58,15 +58,21 @@ nav.tabs a svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width
 nav.tabs a[aria-current=page]{color:var(--gold);font-weight:600}
 nav.tabs a[aria-current=page]::before{content:"";position:absolute;top:0;left:30%;right:30%;height:2px;border-radius:2px;background:var(--gold)}
 main{padding:16px 16px calc(var(--nav-h) + 24px + env(safe-area-inset-bottom));max-width:1100px;margin:0 auto}
+/* Navigation: the same three-button bottom bar (Inicio, Agregar, Más) on phone and desktop */
+nav.tabs{justify-content:center}
+nav.tabs a{max-width:200px;font-size:.72rem}
+nav.tabs a:hover{color:var(--ink)}
+.backbar{max-width:1100px;margin:0 auto;padding:12px 16px 0}
+.backbar + main{padding-top:10px}
+.moregrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;max-width:640px}
+.moreitem{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;min-height:118px;padding:14px 8px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);box-shadow:var(--shadow);color:var(--ink);text-decoration:none;text-align:center;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.moreitem:hover{border-color:var(--gold)}
+.moreitem:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.moreitem svg{width:38px;height:38px;fill:none;stroke:var(--gold);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.moreitem .soon{font-size:.72rem;font-weight:500;color:var(--ink-2)}
 @media (min-width:900px){
-  .app{display:grid;grid-template-columns:230px 1fr;grid-template-rows:auto 1fr}
-  header.top{grid-column:1 / -1;padding-left:24px}
-  nav.tabs{position:sticky;top:65px;height:calc(100vh - 65px);flex-direction:column;justify-content:flex-start;border-top:0;border-right:1px solid var(--line);padding:16px 10px;gap:2px;background:transparent;backdrop-filter:none}
-  nav.tabs a{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;font-size:.95rem;min-height:46px;padding:0 14px;border-radius:12px}
-  nav.tabs a:hover{background:var(--accent-soft);color:var(--ink)}
-  nav.tabs a[aria-current=page]{background:var(--accent-soft);color:var(--gold)}
-  nav.tabs a[aria-current=page]::before{top:12px;bottom:12px;left:0;right:auto;width:3px;height:auto}
-  main{padding:28px 32px 48px;width:100%}
+  .backbar{padding:20px 32px 0}
+  main{padding:28px 32px calc(var(--nav-h) + 32px)}
 }
 h2{font-size:1.45rem;margin:0 0 14px;color:var(--gold);font-weight:600;letter-spacing:.01em}
 h3{font-size:.8rem;margin:0 0 12px;color:var(--ink-2);font-weight:600;text-transform:uppercase;letter-spacing:.09em}
@@ -188,7 +194,7 @@ dialog::backdrop{background:rgba(2,8,5,.7)}
 dialog form{padding:20px;overflow:auto;max-height:90vh}
 dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;position:sticky;bottom:-20px;background:var(--surface);padding:12px 0}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-h) + 16px + env(safe-area-inset-bottom));background:var(--surface-3);color:var(--ink);border:1px solid var(--gold);padding:10px 16px;border-radius:12px;z-index:100;font-size:.92rem;max-width:90vw;box-shadow:0 8px 30px rgba(0,0,0,.5)}
-@media (min-width:900px){.toast{bottom:24px}}
+
 .hidden{display:none!important}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:.9rem}
 .kv dt{color:var(--ink-2)} .kv dd{margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
@@ -247,6 +253,7 @@ details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:cen
     <button class="chip" id="syncChip" type="button" data-s="local" aria-live="polite"><span class="dot"></span><span id="syncText">Local only</span></button>
   </header>
   <nav class="tabs" id="nav" aria-label="Sections"></nav>
+  <div class="backbar hidden" id="backbar"><a class="btn sm" href="#more" id="backMore">‹ Más</a></div>
   <main id="main" tabindex="-1"></main>
 </div>
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>
@@ -1020,7 +1027,11 @@ const ICONS = {
   budget:'<path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="6" width="3" height="11" rx="1"/><rect x="15.5" y="9" width="3" height="8" rx="1"/>',
   income:'<circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.4c-.5-.9-1.5-1.4-2.7-1.4-1.5 0-2.6.8-2.6 2 0 2.9 5.6 1.4 5.6 4.1 0 1.3-1.2 2-2.9 2-1.2 0-2.3-.5-2.8-1.5M12 6.6v1.4M12 16.1v1.4"/>',
   cards:'<rect x="3" y="5.5" width="18" height="13" rx="2.2"/><path d="M3 10h18M7 14.5h4"/>',
-  backup:'<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.4 1.6 3.7 3.7 0 0 1-.8 7.4z"/><path d="M12 15.5v-5M9.6 12.8 12 10.4l2.4 2.4"/>'
+  backup:'<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.4 1.6 3.7 3.7 0 0 1-.8 7.4z"/><path d="M12 15.5v-5M9.6 12.8 12 10.4l2.4 2.4"/>',
+  more:'<circle cx="6.5" cy="6.5" r="2.2"/><circle cx="17.5" cy="6.5" r="2.2"/><circle cx="6.5" cy="17.5" r="2.2"/><circle cx="17.5" cy="17.5" r="2.2"/>',
+  goals:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.3"/>',
+  snapshot:'<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2.2l1.5-2h5.6l1.5 2h2.2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="12.8" r="3.4"/>',
+  sims:'<path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="8" cy="18" r="1.8"/>'
 };
 /* Category icons: inline SVG, 24x24 line style (stroke = gold via .ci). Unknown categories get a gold dot. */
 const CAT_ICONS = {
@@ -1055,18 +1066,46 @@ function catIcon(name){
 }
 const catBadge = name => `<span class="cib">${catIcon(name)}</span>`;
 const catName = (name, after='') => `<span class="catname">${catBadge(name)}<span>${esc(name)}${after}</span></span>`;
-const SCREENS = [['dashboard','Dashboard'],['add','Add'],['log','Expenses'],['budget','Budget'],['income','Income'],['cards','Cards'],['backup','Backup']];
+/* Bottom bar: Inicio, Agregar, Más. Every other screen is opened from Más and has a "‹ Más" button back. */
+const NAV = [['dashboard','Inicio'],['add','Agregar'],['more','Más']];
+const MORE = [['log','Gastos'],['budget','Presupuesto'],['goals','Metas y fondos'],['income','Ingresos'],['cards','Tarjetas'],['snapshot','Foto del mes'],['sims','Simuladores'],['backup','Respaldo']];
+const SCREENS = [...NAV, ...MORE];
+const inMore = r => MORE.some(m => m[0] === r);
 function route(){ const h = (location.hash||'#dashboard').slice(1).split('?')[0]; return SCREENS.some(s=>s[0]===h) ? h : 'dashboard'; }
 function renderNav(){
-  const r = route();
-  $('#nav').innerHTML = SCREENS.map(([k,l]) => `<a href="#${k}"${k===r?' aria-current="page"':''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg><span>${l === 'Add' ? 'Add Expense' : l}</span></a>`).join('');
-  if (window.innerWidth < 900) $('#nav').querySelectorAll('span').forEach(s => { if (s.textContent==='Add Expense') s.textContent='Add'; });
+  const r = route(), active = inMore(r) ? 'more' : r;
+  $('#nav').innerHTML = NAV.map(([k,l]) => `<a href="#${k}" data-nav="${k}"${k===active?' aria-current="page"':''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg><span>${l}</span></a>`).join('');
+  const bb = $('#backbar'); if (bb) bb.classList.toggle('hidden', !inMore(r));
 }
 const UI = { month: monthOf(todayISO()), log: null, editId: null, form: null, budgetMonth: monthOf(todayISO()), cmpA: null, cmpB: null };
 function render(){
   renderNav();
   const r = route();
-  ({dashboard:renderDashboard, add:renderAdd, log:renderLog, budget:renderBudget, income:renderIncome, cards:renderCards, backup:renderBackup})[r]();
+  ({dashboard:renderDashboard, add:renderAdd, more:renderMore, log:renderLog, budget:renderBudget, goals:renderGoals, income:renderIncome, cards:renderCards,
+    snapshot:renderSnapshot, sims:renderSims, backup:renderBackup})[r]();
+}
+/* ---------------- Más: menu of sections ---------------- */
+function renderMore(){
+  $('#main').innerHTML = `<h2>Más</h2>
+    <nav class="moregrid" id="moreGrid" aria-label="Más secciones">${MORE.map(([k,l]) => `<a class="moreitem" href="#${k}" data-more="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg><span>${esc(l)}</span>${k==='sims'?'<span class="soon">Próximamente</span>':''}</a>`).join('')}</nav>`;
+}
+/* ---------------- Metas y fondos (own section) ---------------- */
+function renderGoals(){
+  const d = D();
+  $('#main').innerHTML = `<h2>Metas y fondos</h2>${goalsCard(d)}`;
+  bindGoalsCard(d);
+}
+/* ---------------- Foto del mes: close and compare (own section) ---------------- */
+function renderSnapshot(){
+  const d = D(), mk = UI.month, today = todayISO();
+  $('#main').innerHTML = `<h2>Foto del mes</h2>${monthBar(mk,'snap')}${snapshotCard(d, mk, today)}${compareCard(d)}`;
+  bindMonthBar('snap', v => v===undefined ? UI.month : (UI.month=v));
+  bindSnapshotCard(d, mk, today);
+  bindCompareCard();
+}
+/* ---------------- Simuladores (placeholder) ---------------- */
+function renderSims(){
+  $('#main').innerHTML = `<h2>Simuladores</h2><div class="card" id="simsCard"><p style="margin:0"><strong>Próximamente.</strong></p><p class="muted small" style="margin-bottom:0">Esta sección todavía no tiene simuladores.</p></div>`;
 }
 function monthBar(mk, id){ return `<div class="monthbar"><button class="iconbtn" data-mprev="${id}" aria-label="Previous month">‹</button><div class="m">${esc(cap(monthName(mk)))}</div><button class="iconbtn" data-mnext="${id}" aria-label="Next month">›</button></div>`; }
 function bindMonthBar(id, getSet){
@@ -1137,7 +1176,7 @@ function renderDashboard(){
       <div class="tile"><div class="k">Unallocated cash</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">After ${money(s.plannedSavings)} planned savings${s.goalContributions ? ` · ${money(s.goalContributions)} aportado a metas y fondos` : ''}${s.paidFromFunds ? ` · ${money(s.paidFromFunds)} pagado desde fondos no se resta otra vez` : ''}</div></div>
       <div class="tile" id="tilePlannedSavings"><div class="k">Ahorro planeado</div><div class="v">${s.plannedSavingsRate===null?'—':Math.round(s.plannedSavingsRate*100)+'%'}</div><div class="s">${money(s.plannedSavings)} planeados · Fondo, Diezmo, Otras metas y pagos extra a deuda</div></div>
     </div>
-    ${snapshotCard(d, mk, today)}
+    ${snapshotSummary(d, mk, today)}
     <div class="grid two">
       <div class="card"><h3>Cash flow breakdown</h3>
         ${br.length ? br.map(g => g.type==='card'
@@ -1174,9 +1213,26 @@ function renderDashboard(){
     </div>`;
   bindMonthBar('dash', v => v===undefined ? UI.month : (UI.month=v));
   const b = $('#dashSignIn'); if (b) b.onclick = () => Auth.signIn();
-  bindSnapshotCard(d, mk, today);
 }
-/* ---------------- Foto del mes (Dashboard) ---------------- */
+/** Dashboard: summary of the month's photo (stored amounts only) with a link to the Foto del mes section. */
+function snapshotSummary(d, mk, today){
+  const snap = snapshotFor(d, mk), name = cap(monthName(mk)), link = `<a class="btn sm" href="#snapshot" id="snapLink">Ver Foto del mes ›</a>`;
+  if (!snap) return `<div class="card" id="snapSummary"><div class="row"><h3 style="margin:0">Foto del mes</h3><span class="spacer"></span>${link}</div>
+    <p class="muted small" style="margin:6px 0 0">${esc(name)} no tiene cierre.${monthEnded(mk, today) ? ' Ya puedes cerrarlo en Foto del mes.' : ''}</p></div>`;
+  const ch = snapshotChanges(snap, d);
+  return `<div class="card" id="snapSummary"><div class="row"><h3 style="margin:0">Foto del mes · cerrado</h3><span class="spacer"></span>${link}</div>
+    <p class="muted small" style="margin:4px 0 8px">${esc(name)} · cerrado el ${esc(new Date(snap.closed_at).toLocaleDateString('es-MX',{day:'numeric',month:'short',year:'numeric'}))}. Estos montos no se recalculan.</p>
+    ${ch.length ? `<div class="callout warn small"><strong>Los datos actuales cambiaron desde el cierre.</strong> Revísalo en Foto del mes.</div>` : ''}
+    <div class="snapgrid">
+      <div><div class="k">Ingreso real</div><div class="v">${money(snap.income)}</div></div>
+      <div><div class="k">Gasto devengado</div><div class="v">${money(snap.accrued)}</div></div>
+      <div><div class="k">Flujo de caja</div><div class="v">${money(snap.cash_flow)}</div></div>
+      <div><div class="k">Dinero no asignado</div><div class="v ${snap.unallocated<0?'neg':''}">${money(snap.unallocated)}</div></div>
+      <div><div class="k">Ahorro planeado</div><div class="v">${money(snap.planned_savings)}</div></div>
+      <div><div class="k">Comisiones</div><div class="v">${money(snap.bank_fees)}</div></div>
+    </div></div>`;
+}
+/* ---------------- Foto del mes (full card, in its own section) ---------------- */
 function snapshotCard(d, mk, today){
   const snap = snapshotFor(d, mk), name = cap(monthName(mk));
   if (!snap){
@@ -1187,7 +1243,7 @@ function snapshotCard(d, mk, today){
   }
   const ch = snapshotChanges(snap, d), cats = Object.entries(snap.categories||{}).filter(([,v])=>v).sort((a,b)=>b[1]-a[1]);
   const cards = Array.isArray(snap.cards) ? snap.cards : [], items = Array.isArray(snap.income_items) ? snap.income_items : [];
-  return `<div class="card" id="snapCard"><div class="row"><h3 style="margin:0">Foto del mes · cerrado</h3><span class="spacer"></span><a class="btn sm" href="#budget?cmp">Comparar meses</a></div>
+  return `<div class="card" id="snapCard"><div class="row"><h3 style="margin:0">Foto del mes · cerrado</h3><span class="spacer"></span><a class="btn sm" href="#snapshot?cmp" id="toCompare">Comparar meses</a></div>
     <p class="muted small" style="margin:4px 0 8px">${esc(name)} · cerrado el ${esc(new Date(snap.closed_at).toLocaleDateString('es-MX',{day:'numeric',month:'short',year:'numeric'}))}. Estos montos no se recalculan.</p>
     ${ch.length ? `<div class="callout warn" id="snapWarn"><strong>Los datos actuales cambiaron desde el cierre</strong><div class="small">Cambió: ${esc(ch.join(', '))}</div><div class="row" style="margin-top:8px"><button class="btn sm" id="recloseMonth">Volver a cerrar</button></div></div>` : ''}
     <div class="snapgrid">
@@ -1405,8 +1461,6 @@ function renderBudget(){
         </tfoot></table></div>
       <p class="muted small">3-month average uses the three previous months and excludes bank fees, transfers and credit card payments.</p>
     </div>
-    ${goalsCard(d)}
-    ${compareCard(d)}
     <div class="card"><div class="row"><h3 style="margin:0">Categories</h3><span class="spacer"></span><button class="btn sm primary" id="addCat">Add category</button></div>
       <ul class="list">${d.Categories.map((c,i)=>`<li>${catBadge(c.name)}<div class="main"><div class="t">${esc(c.name)}${c.active==='No'?' <span class="badge">hidden</span>':''}</div><div class="sub">${esc(KIND_LABEL[c.kind]||c.kind)}</div></div><button class="btn sm" data-cat="${i}">Edit</button></li>`).join('')}</ul>
     </div>`;
@@ -1425,12 +1479,10 @@ function renderBudget(){
     d.Budget = d.Budget.filter(b=>b.month!==mk).concat(prev.map(b=>({month:mk, category:b.category, planned:b.planned})));
     saveTables('Budget'); renderBudget(); toast('Plan copied.');
   };
-  bindCompareCard();
-  bindGoalsCard(d);
   $('#addCat').onclick = () => editCategory(-1);
   $('#main').querySelectorAll('[data-cat]').forEach(b => b.onclick = () => editCategory(Number(b.dataset.cat)));
 }
-/* ---------------- Metas y fondos (inside Budget) ---------------- */
+/* ---------------- Metas y fondos (cards and forms; shown in their own section) ---------------- */
 const pctTxt = p => Math.round(p*100) + '%';
 const gbar = (p, label, sm) => `<div class="gbar${sm?' sm':''}" role="img" aria-label="${esc(label)}"><i style="width:${Math.max(0, Math.min(100, Math.round(p*1000)/10))}%"></i></div>`;
 function goalsCard(d){
@@ -1462,7 +1514,7 @@ function goalsCard(d){
       ${aportes(g, rows)}
     </div>`;
   };
-  return `<div class="card" id="goals"><h3>Metas y fondos</h3>
+  return `<div class="card" id="goals">
     <div class="row"><button class="btn sm" id="newGoal">Nueva meta</button><button class="btn sm" id="newFund">Nuevo fondo</button></div>
     <p class="muted small">Las barras usan solo aportes reales. El plan sugerido es informativo y no se registra. Cada aporte resta del dinero no asignado del mes de su fecha.</p>
     ${items.length ? items.map(one).join('') : '<p class="muted small">Aún no tienes metas ni fondos.</p>'}
@@ -1477,7 +1529,7 @@ function bindGoalsCard(d){
   m.querySelectorAll('[data-gcdel]').forEach(b => b.onclick = () => {
     const i = d.GoalContributions.findIndex(r => r.id === b.dataset.gcdel); if (i < 0) return;
     const r = d.GoalContributions[i];
-    if (confirm(`¿Borrar el aporte de ${money(r.amount)} del ${fmtDate(r.date)}?`)){ d.GoalContributions.splice(i,1); saveTables('GoalContributions'); renderBudget(); toast('Aporte borrado.'); }
+    if (confirm(`¿Borrar el aporte de ${money(r.amount)} del ${fmtDate(r.date)}?`)){ d.GoalContributions.splice(i,1); saveTables('GoalContributions'); render(); toast('Aporte borrado.'); }
   });
 }
 function addContribution(gid){
@@ -1492,7 +1544,7 @@ function addContribution(gid){
     if (!isISO(v.date)) return 'Captura una fecha válida.';
     d.GoalContributions = d.GoalContributions || [];
     d.GoalContributions.push(normalizeRow('GoalContributions', { id: uid('gc_'), goal_id: g.id, date: v.date, amount, notes: v.notes.trim(), paid_from:'no' }));
-    saveTables('GoalContributions'); renderBudget(); toast(`Aporte de ${money(amount)} · ${g.name}`);
+    saveTables('GoalContributions'); render(); toast(`Aporte de ${money(amount)} · ${g.name}`);
   });
   const sub = $('#dlgForm button[type=submit]'); if (sub) sub.textContent = 'Aportar';
 }
@@ -1521,10 +1573,10 @@ function editGoal(id, type){
     const row = normalizeRow('GoalsFunds', { id: g ? g.id : uid('g_'), type: rec ? 'recurring' : 'goal', name, target_amount: rec ? '' : amt, target_date: stored,
       frequency: rec ? v.frequency : '', event_amount: rec ? amt : '', notes: v.notes.trim() });
     if (g) Object.assign(g, row); else d.GoalsFunds.push(row);
-    saveTables('GoalsFunds'); renderBudget(); toast(g ? 'Guardado.' : `${rec?'Fondo':'Meta'} creado: ${name}`);
-  }, g ? { label:'Borrar', disabled: used, title: used ? 'Tiene aportes o pagos: no se puede borrar' : '', run(){ d.GoalsFunds.splice(d.GoalsFunds.indexOf(g),1); saveTables('GoalsFunds'); renderBudget(); } } : null);
+    saveTables('GoalsFunds'); render(); toast(g ? 'Guardado.' : `${rec?'Fondo':'Meta'} creado: ${name}`);
+  }, g ? { label:'Borrar', disabled: used, title: used ? 'Tiene aportes o pagos: no se puede borrar' : '', run(){ d.GoalsFunds.splice(d.GoalsFunds.indexOf(g),1); saveTables('GoalsFunds'); render(); } } : null);
 }
-/* ---------------- Comparar (inside Budget) ---------------- */
+/* ---------------- Comparar (inside Foto del mes) ---------------- */
 function compareMonths(d){
   const closed = (d.MonthSnapshots||[]).map(r=>r.month), cur = monthOf(todayISO()), recent = [];
   for (let i=0;i<12;i++) recent.push(addMonths(cur, -i));
@@ -1563,8 +1615,8 @@ function compareCard(d){
 }
 function bindCompareCard(){
   const a = $('#cmpA'), b = $('#cmpB'); if (!a) return;
-  a.onchange = () => { UI.cmpA = a.value; renderBudget(); };
-  b.onchange = () => { UI.cmpB = b.value; renderBudget(); };
+  a.onchange = () => { UI.cmpA = a.value; render(); };
+  b.onchange = () => { UI.cmpB = b.value; render(); };
   if (/cmp/.test(location.hash)) setTimeout(() => { const c = $('#compare'); if (c) c.scrollIntoView({block:'start'}); }, 0);
 }
 function editCategory(i){

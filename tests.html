@@ -364,44 +364,44 @@ async function run(BT, win){
     const du = BT.defaultData(); du.Cards[0].statement_balance = 7777; du.Cards[1].statement_balance = 8888; du.Income = []; du.IrregularIncome = [ BT.normalizeRow('IrregularIncome', { id:'u1', date: pm+'-10', source:'Test', amount:10000 }) ];
     du.Expenses = [ { id:'u2', date: pm+'-05', cash_date: pm+'-05', category:'Supermercado', subcategory:'', description:'x', payment_method:'Debit Card', amount:1200, essential:'Yes', card_id:'', status:'Counted', notes:'', updated_at:'' } ];
     St.data = du; St.dirty = {}; let asked = 0; win.confirm = () => { asked++; return true; };
-    win.location.hash = '#dashboard';
+    win.location.hash = '#snapshot';
     BT.render();
     // current month: not over yet
-    ok(G15, 'Dashboard: "Cerrar mes" is disabled while the month is not over', doc.querySelector('#closeMonth') && doc.querySelector('#closeMonth').disabled, doc.querySelector('#snapCard') && doc.querySelector('#snapCard').textContent.slice(0,120));
-    doc.querySelector('[data-mprev="dash"]').click();
+    ok(G15, 'Foto del mes: "Cerrar mes" is disabled while the month is not over', doc.querySelector('#closeMonth') && doc.querySelector('#closeMonth').disabled, doc.querySelector('#snapCard') && doc.querySelector('#snapCard').textContent.slice(0,120));
+    doc.querySelector('[data-mprev="snap"]').click();
     const btn = doc.querySelector('#closeMonth');
-    ok(G15, 'Dashboard: "Cerrar mes" is enabled for last month', btn && !btn.disabled);
+    ok(G15, 'Foto del mes: "Cerrar mes" is enabled for last month', btn && !btn.disabled);
     btn.click();
     const dlg = doc.querySelector('#dlg'), fm = doc.querySelector('#dlgForm');
-    ok(G15, 'Dashboard: closing asks for one statement balance per card', dlg.open && fm.querySelector('#fld_bal_card_bancomer') && fm.querySelector('#fld_bal_card_amex') && /corte el/.test(fm.textContent), fm.textContent.replace(/\s+/g,' ').slice(0,200));
-    check(G15, 'Dashboard: fields start empty (the current Cards balance is not prefilled)', [fm.querySelector('#fld_bal_card_bancomer').value, fm.querySelector('#fld_bal_card_amex').value], ['','']);
+    ok(G15, 'Foto del mes: closing asks for one statement balance per card', dlg.open && fm.querySelector('#fld_bal_card_bancomer') && fm.querySelector('#fld_bal_card_amex') && /corte el/.test(fm.textContent), fm.textContent.replace(/\s+/g,' ').slice(0,200));
+    check(G15, 'Foto del mes: fields start empty (the current Cards balance is not prefilled)', [fm.querySelector('#fld_bal_card_bancomer').value, fm.querySelector('#fld_bal_card_amex').value], ['','']);
     fm.querySelector('#fld_bal_card_bancomer').value = '3,120.50'; fm.querySelector('#fld_bal_card_amex').value = '0';
     fm.requestSubmit();
-    check(G15, 'Dashboard: close asks for confirmation and saves the photo', [asked, dlg.open, (St.data.MonthSnapshots||[]).map(r=>[r.month, r.income, r.accrued]), St.dirty.MonthSnapshots > 0], [1, false, [[pm, 10000, 1200]], true]);
-    check(G15, 'Dashboard: saves the captured balances, not the current ones (7777 / 8888)', St.data.MonthSnapshots[0].cards.map(c=>c.statement_balance), [3120.5, 0]);
+    check(G15, 'Foto del mes: close asks for confirmation and saves the photo', [asked, dlg.open, (St.data.MonthSnapshots||[]).map(r=>[r.month, r.income, r.accrued]), St.dirty.MonthSnapshots > 0], [1, false, [[pm, 10000, 1200]], true]);
+    check(G15, 'Foto del mes: saves the captured balances, not the current ones (7777 / 8888)', St.data.MonthSnapshots[0].cards.map(c=>c.statement_balance), [3120.5, 0]);
     doc.querySelectorAll('#snapCard details').forEach(x => x.open = true);
     const rowsTxt = [...doc.querySelectorAll('#snapCard [data-snapcard]')].map(r => [...r.querySelectorAll('.t, .cashline > *')].map(x => x.textContent.replace(/\s+/g,' ').trim()).join(' '));
     ok(G15, 'Card label: "Compras registradas pendientes de pago" (no "sin pagar")', rowsTxt.length === 2 && rowsTxt.every(t => /Compras registradas pendientes de pago: \$0\.00/.test(t)) && !/sin pagar/.test(doc.querySelector('#snapCard').textContent), JSON.stringify(rowsTxt));
     ok(G15, 'Card label: a $0.00 statement shows "Saldo del estado de cuenta (corte …): $0.00"', /^Amex Saldo del estado de cuenta \(corte \d+ de [a-z]+\): \$0\.00 /.test(rowsTxt[1]) && /Saldo del estado de cuenta \(corte \d+ de [a-z]+\): \$3,120\.50/.test(rowsTxt[0]), JSON.stringify(rowsTxt));
-    ok(G15, 'Dashboard: no warning right after closing', !doc.querySelector('#snapWarn'));
+    ok(G15, 'Foto del mes: no warning right after closing', !doc.querySelector('#snapWarn'));
     St.data.Expenses[0].amount = 1500; BT.render();
     const w = doc.querySelector('#snapWarn');
-    ok(G15, 'Dashboard: warning appears when the month\'s data change', w && /Los datos actuales cambiaron desde el cierre/.test(w.textContent) && doc.querySelector('#recloseMonth'), w ? w.textContent.replace(/\s+/g,' ') : 'no warning');
-    ok(G15, 'Dashboard: the photo still shows the closed amount', /Gasto devengado\s*\$1,200\.00/.test(doc.querySelector('#snapCard .snapgrid').textContent));
+    ok(G15, 'Foto del mes: warning appears when the month\'s data change', w && /Los datos actuales cambiaron desde el cierre/.test(w.textContent) && doc.querySelector('#recloseMonth'), w ? w.textContent.replace(/\s+/g,' ') : 'no warning');
+    ok(G15, 'Foto del mes: the photo still shows the closed amount', /Gasto devengado\s*\$1,200\.00/.test(doc.querySelector('#snapCard .snapgrid').textContent));
     win.confirm = () => false; doc.querySelector('#recloseMonth').click();
-    check(G15, 'Dashboard: "Volver a cerrar" prefills the balances captured before', [fm.querySelector('#fld_bal_card_bancomer').value, fm.querySelector('#fld_bal_card_amex').value], ['3120.50','0.00']);
+    check(G15, 'Foto del mes: "Volver a cerrar" prefills the balances captured before', [fm.querySelector('#fld_bal_card_bancomer').value, fm.querySelector('#fld_bal_card_amex').value], ['3120.50','0.00']);
     fm.requestSubmit(); doc.querySelector('#dlgCancel').click();
-    ok(G15, 'Dashboard: cancelling "Volver a cerrar" keeps the old photo', St.data.MonthSnapshots[0].accrued === 1200 && doc.querySelector('#snapWarn') && !dlg.open);
+    ok(G15, 'Foto del mes: cancelling "Volver a cerrar" keeps the old photo', St.data.MonthSnapshots[0].accrued === 1200 && doc.querySelector('#snapWarn') && !dlg.open);
     win.confirm = () => true; doc.querySelector('#recloseMonth').click();
     fm.querySelector('#fld_bal_card_amex').value = ''; fm.requestSubmit();
-    ok(G15, 'Dashboard: "Volver a cerrar" updates the photo and clears the warning', St.data.MonthSnapshots[0].accrued === 1500 && !doc.querySelector('#snapWarn'));
-    check(G15, 'Dashboard: an emptied field is saved as "sin capturar"', St.data.MonthSnapshots[0].cards.map(c=>c.statement_balance), [3120.5, 'sin capturar']);
-    win.location.hash = '#budget'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    ok(G15, 'Foto del mes: "Volver a cerrar" updates the photo and clears the warning', St.data.MonthSnapshots[0].accrued === 1500 && !doc.querySelector('#snapWarn'));
+    check(G15, 'Foto del mes: an emptied field is saved as "sin capturar"', St.data.MonthSnapshots[0].cards.map(c=>c.statement_balance), [3120.5, 'sin capturar']);
+    win.location.hash = '#snapshot'; await new Promise(r => setTimeout(r, 30)); BT.render();
     const selA = doc.querySelector('#cmpA');
     selA.value = ppm; selA.dispatchEvent(new win.Event('change'));
     const cc = doc.querySelector('#compare');
-    ok(G15, 'Comparar (Budget): an unclosed month shows "sin cierre"', cc && cc.querySelector(`[data-nosnap="${ppm}"]`) && /sin cierre/.test(cc.querySelector('[data-cmp="income"]').textContent), cc ? cc.textContent.replace(/\s+/g,' ').slice(0,200) : 'no compare section');
-    ok(G15, 'Comparar is inside Budget, no new tab in the bottom bar', doc.querySelectorAll('#nav a').length === 7);
+    ok(G15, 'Comparar (Foto del mes): an unclosed month shows "sin cierre"', cc && cc.querySelector(`[data-nosnap="${ppm}"]`) && /sin cierre/.test(cc.querySelector('[data-cmp="income"]').textContent), cc ? cc.textContent.replace(/\s+/g,' ').slice(0,200) : 'no compare section');
+    ok(G15, 'Comparar is inside Foto del mes, no new tab in the bottom bar', doc.querySelectorAll('#nav a').length === 3 && !!doc.querySelector('#main #compare'));
     St.data = keep.data; St.dirty = keep.dirty; win.confirm = keep.confirm; win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 30)); BT.render(); doc.querySelector('[data-mnext="dash"]').click();
   }
 
@@ -471,11 +471,11 @@ async function run(BT, win){
     du.GoalContributions = [ GC('u1','g1', cm+'-01', 30000), GC('u2','g2', cm+'-01', 6000) ];
     du.Budget = [ { month: cm, category:'Otras Metas de Ahorro', planned: 99999 } ];
     St.data = du; St.dirty = {}; win.confirm = () => true;
-    win.location.hash = '#budget'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    win.location.hash = '#goals'; await new Promise(r => setTimeout(r, 30)); BT.render();
     const w = id => doc.querySelector(`#goals [data-goal="${id}"] .gbar i`).style.width;
-    check(G16, 'Budget → Metas y fondos: bars from contributions only (20% and 50%)', [w('g1'), w('g2')], ['20%', '50%']);
+    check(G16, 'Metas y fondos: bars from contributions only (20% and 50%)', [w('g1'), w('g2')], ['20%', '50%']);
     ok(G16, 'Section shows "plan sugerido" as information', /Plan sugerido: \$[\d,]+\.\d\d\/mes/.test(doc.querySelector('#goals [data-goal="g1"] .plan').textContent), doc.querySelector('#goals [data-goal="g1"] .plan').textContent);
-    ok(G16, 'Metas y fondos is inside Budget, no new tab in the bottom bar', doc.querySelectorAll('#nav a').length === 7 && !!doc.querySelector('#main #goals'));
+    ok(G16, 'Metas y fondos is its own section, no new tab in the bottom bar', doc.querySelectorAll('#nav a').length === 3 && !!doc.querySelector('#main #goals'));
     doc.querySelector('[data-gadd="g1"]').click();
     const fm = doc.querySelector('#dlgForm'); fm.querySelector('#fld_amount').value = '1,500'; fm.querySelector('#fld_date').value = cm + '-03'; fm.requestSubmit();
     const added = St.data.GoalContributions.find(r => r.goal_id==='g1' && r.amount===1500);
@@ -490,13 +490,61 @@ async function run(BT, win){
     check(G16, 'Saved expense is linked as paid from the fund', ex && (({goal_id,amount,paid_from})=>({goal_id,amount,paid_from}))(St.data.GoalContributions.find(r=>r.id==='pf_'+ex.id)), { goal_id:'g2', amount:11800, paid_from:'sí' });
     const sm = BT.monthSummary(St.data, cm);
     check(G16, 'Month: counted in cash flow, contributions subtracted, payment not subtracted again', [sm.cashFlow, sm.unallocated], [11800, -137499] /* 0 income − 11,800 cash − 99,999 planned − 37,500 contributed + 11,800 paid from fund */);
-    win.location.hash = '#budget'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    win.location.hash = '#goals'; await new Promise(r => setTimeout(r, 30)); BT.render();
     const g2 = doc.querySelector('#goals [data-goal="g2"]');
     ok(G16, 'Fund after paying: current period bar at 0% and next due date a year later', w('g2') === '0%' && /\$0\.00 de \$12,000\.00/.test(g2.querySelector('.gnums').textContent) && g2.textContent.includes(BT.fmtDate(BT.addMonthsISO(cm+'-28', 12))), g2.textContent.replace(/\s+/g,' ').slice(0,220));
     ok(G16, 'Fund after paying: previous period visible in history (50%, paid $11,800)', /Periodos anteriores \(1\)/.test(g2.textContent) && /Aportado \$6,000\.00 · pagado \$11,800\.00/.test(g2.textContent) && g2.querySelector('.gper .gbar i').style.width === '50%', g2.textContent.replace(/\s+/g,' ').slice(0,400));
     win.location.hash = '#log'; await new Promise(r => setTimeout(r, 30)); BT.render();
     ok(G16, 'Expenses list marks it "Pagado desde Fondo"', /Pagado desde Fondo/.test(doc.querySelector('#main').textContent));
     St.data = keep.data; St.dirty = keep.dirty; win.confirm = keep.confirm; win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 30)); BT.render();
+  }
+
+  // ---- Navigation: Inicio, Agregar, Más
+  const G17 = 'Navegación';
+  {
+    const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty };
+    const tick = () => new Promise(r => setTimeout(r, 40));
+    const go = async h => { win.location.hash = h; await tick(); };
+    const routeNow = () => win.location.hash.slice(1).split('?')[0];
+    const dn = BT.defaultData(); dn.GoalsFunds = [ BT.normalizeRow('GoalsFunds', { id:'gN', type:'goal', name:'Carro', target_amount:1000, target_date:'2030-01-01' }) ];
+    St.data = dn; St.dirty = {};
+    await go('#dashboard');
+    const navs = [...doc.querySelectorAll('#nav a')];
+    check(G17, 'Bottom bar has three buttons: Inicio, Agregar, Más', navs.map(a => [a.textContent.trim(), a.getAttribute('href')]), [['Inicio','#dashboard'],['Agregar','#add'],['Más','#more']]);
+    ok(G17, 'Inicio is the Dashboard (tiles in the same order)', [...doc.querySelectorAll('#main .tiles .tile .k')].map(k=>k.textContent.trim()).join('|') === 'Income|Accrued spending|Cash flow|Unallocated cash|Ahorro planeado' && doc.querySelector('#nav a[aria-current=page]').textContent.trim() === 'Inicio');
+    doc.querySelector('#nav a[href="#add"]').click(); await tick();
+    ok(G17, 'Agregar opens the expense form', routeNow() === 'add' && !!doc.querySelector('#expForm'));
+    doc.querySelector('#nav a[href="#more"]').click(); await tick();
+    const items = [...doc.querySelectorAll('#moreGrid .moreitem')];
+    check(G17, 'Más shows the eight icons in order', items.map(a => [a.querySelector('span').textContent, a.getAttribute('href')]),
+      [['Gastos','#log'],['Presupuesto','#budget'],['Metas y fondos','#goals'],['Ingresos','#income'],['Tarjetas','#cards'],['Foto del mes','#snapshot'],['Simuladores','#sims'],['Respaldo','#backup']]);
+    ok(G17, 'Each Más item has a large icon', items.every(a => a.querySelector('svg')) && items.length === 8);
+    { const gc = win.getComputedStyle(doc.querySelector('#moreGrid')).gridTemplateColumns; ok(G17, 'Más: two-column grid', /^repeat\(2,/.test(gc) || gc.trim().split(/\s+/).length === 2, gc); }
+    doc.querySelector('[data-more="goals"]').click(); await tick();
+    ok(G17, 'Metas y fondos opens its own section', routeNow() === 'goals' && /Metas y fondos/.test(doc.querySelector('#main h2').textContent) && !!doc.querySelector('#main #goals [data-goal="gN"]'));
+    ok(G17, 'Más stays highlighted inside a section', doc.querySelector('#nav a[aria-current=page]').textContent.trim() === 'Más');
+    doc.querySelector('#backMore').click(); await tick();
+    doc.querySelector('[data-more="snapshot"]').click(); await tick();
+    ok(G17, 'Foto del mes opens its own section with "Cerrar mes" and the comparison', routeNow() === 'snapshot' && !!doc.querySelector('#main #snapCard') && !!doc.querySelector('#main #closeMonth') && !!doc.querySelector('#main #compare'));
+    const back = [];
+    for (const k of ['log','budget','goals','income','cards','snapshot','sims','backup']){
+      await go('#more'); doc.querySelector(`[data-more="${k}"]`).click(); await tick();
+      const bb = doc.querySelector('#backbar'), opened = routeNow() === k && !bb.classList.contains('hidden') && doc.querySelector('#backMore').textContent.trim() === '‹ Más';
+      doc.querySelector('#backMore').click(); await tick();
+      back.push([k, opened && routeNow() === 'more' && !!doc.querySelector('#moreGrid')]);
+    }
+    check(G17, 'Every section has "‹ Más" and returns to Más', back, ['log','budget','goals','income','cards','snapshot','sims','backup'].map(k => [k, true]));
+    await go('#dashboard');
+    ok(G17, 'No "‹ Más" button on Inicio', doc.querySelector('#backbar').classList.contains('hidden'));
+    await go('#sims');
+    ok(G17, 'Simuladores says "Próximamente"', /Próximamente/.test(doc.querySelector('#main').textContent));
+    await go('#budget');
+    ok(G17, 'Budget no longer shows Metas y fondos (nor the comparison)', !doc.querySelector('#main #goals') && !doc.querySelector('#main #compare') && !/Metas y fondos/.test(doc.querySelector('#main').textContent));
+    await go('#dashboard');
+    ok(G17, 'Dashboard keeps only the Foto del mes summary, with a link to the section', !!doc.querySelector('#main #snapSummary') && doc.querySelector('#snapLink').getAttribute('href') === '#snapshot' && !doc.querySelector('#main #closeMonth') && !doc.querySelector('#main #compare'));
+    doc.querySelector('#snapLink').click(); await tick();
+    ok(G17, 'The summary link opens Foto del mes', routeNow() === 'snapshot');
+    St.data = keep.data; St.dirty = keep.dirty; await go('#dashboard');
   }
 
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
