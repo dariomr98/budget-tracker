@@ -547,6 +547,61 @@ async function run(BT, win){
     St.data = keep.data; St.dirty = keep.dirty; await go('#dashboard');
   }
 
+  // ---- Simular pago (card payment simulator: calculation only)
+  const G18 = 'Simular pago';
+  const simCard = { id:'card_amex', name:'Amex', cutoff_day:23, payment_day:12, payment_window_days:1, statement_balance:10000, minimum_payment:500, no_interest_payment:10000, apr:60, due_date:'2026-12-12' };
+  const sFull = BT.simulateCardPayment(simCard, 10000, '2026-12-05');
+  check(G18, 'Paying the full balance leaves $0 and no interest', [sFull.remaining, sFull.meetsMinimum, sFull.meetsNoInterest, sFull.interest, sFull.interestStatus], [0, true, true, 0, 'sin interés']);
+  const sMid = BT.simulateCardPayment(simCard, 3000, '2026-12-05');
+  check(G18, 'Between minimum and no-interest: meets minimum, misses no-interest', [sMid.remaining, sMid.meetsMinimum, sMid.belowMinimum, sMid.meetsNoInterest], [7000, true, false, false]);
+  check(G18, 'Estimated interest = $7,000 × 60% ÷ 365 × 7 days (Dec 5 → Dec 12) = $80.55', [sMid.days, sMid.due, sMid.interest, sMid.interestStatus], [7, '2026-12-12', Math.round(7000*0.60/365*7*100)/100, 'estimado']);
+  check(G18, 'Same payment 3 days later: 4 days of interest', BT.simulateCardPayment(simCard, 3000, '2026-12-08').interest, Math.round(7000*0.60/365*4*100)/100);
+  const sLow = BT.simulateCardPayment(simCard, 200, '2026-12-05');
+  check(G18, 'Below the minimum is flagged', [sLow.meetsMinimum, sLow.belowMinimum, sLow.remaining], [false, true, 9800]);
+  check(G18, 'No rate captured → "sin tasa"', [BT.simulateCardPayment(Object.assign({}, simCard, { apr:'' }), 3000, '2026-12-05').interestStatus, BT.simulateCardPayment(Object.assign({}, simCard, { apr:'' }), 3000, '2026-12-05').interest], ['sin tasa', null]);
+  const sNone = BT.simulateCardPayment(Object.assign({}, simCard, { statement_balance:'' }), 3000, '2026-12-05');
+  check(G18, 'Statement balance not captured → "sin capturar", nothing calculated', [sNone.status, sNone.remaining, sNone.interest, sNone.minimum], ['sin capturar', undefined, undefined, undefined]);
+  check(G18, 'Past due date on the card → next payment day is used (Amex 12th)', BT.simulateCardPayment(Object.assign({}, simCard, { due_date:'2026-11-12' }), 3000, '2026-12-13').due, '2027-01-12');
+  check(G18, 'Unallocated cash: change is 0, with the fixed explanation', [sMid.unallocatedChange, sMid.note], [0, 'Pagar la tarjeta no cambia tu dinero no asignado, porque las compras ya se restan en su fecha de pago. Lo que cambia es tu saldo en el banco y el interés que te cobran.']);
+  {
+    const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty, fetch: win.fetch };
+    const ds = BT.defaultData(); ds.Income = [ Object.assign({}, salary) ];
+    Object.assign(ds.Cards[1], { last4:'1001', statement_balance:10000, minimum_payment:500, no_interest_payment:10000, apr:60 });
+    Object.assign(ds.Cards[0], { last4:'2002', statement_balance:'', apr:'' });
+    St.data = ds; St.dirty = {}; St.persist();
+    const n0 = new Date(), cm = `${n0.getFullYear()}-${String(n0.getMonth()+1).padStart(2,'0')}`;
+    const lsBefore = JSON.stringify(Object.keys(win.localStorage).sort().map(k => [k, win.localStorage.getItem(k)]));
+    const dataBefore = JSON.stringify(St.data), sumBefore = JSON.stringify(BT.monthSummary(St.data, cm));
+    let calls = 0; win.fetch = async () => { calls++; return new Response('{}'); };
+    win.location.hash = '#cards'; await new Promise(r => setTimeout(r, 40)); BT.render();
+    const btns = [...doc.querySelectorAll('#main [data-sim]')];
+    ok(G18, 'Cards: each card has "Simular pago"', btns.length === 2 && btns.every(b => b.textContent.trim() === 'Simular pago'));
+    doc.querySelector('#main [data-sim="card_amex"]').click();
+    const dlg = doc.querySelector('#dlg'), sel = doc.querySelector('#simCard');
+    check(G18, 'Panel opens with that card selected and today as the date', [dlg.open, sel.value, doc.querySelector('#simDate').value], [true, 'card_amex', `${n0.getFullYear()}-${String(n0.getMonth()+1).padStart(2,'0')}-${String(n0.getDate()).padStart(2,'0')}`]);
+    const out = () => [...doc.querySelectorAll('#simOut .simrow')].map(r => [...r.querySelectorAll('.hd > *, p')].map(x => x.textContent.replace(/\s+/g,' ').trim()).join(' ')).join(' ');
+    const setAmt = v => { const a = doc.querySelector('#simAmount'); a.value = v; a.dispatchEvent(new win.Event('input', { bubbles:true })); };
+    const setDate = v => { const a = doc.querySelector('#simDate'); a.value = v; a.dispatchEvent(new win.Event('input', { bubbles:true })); };
+    setDate('2026-12-05'); setAmt('10,000');
+    ok(G18, 'Panel: full payment → Saldo que quedaría $0.00, no interest', /Saldo que quedaría \$0\.00/.test(out()) && /Interés estimado \$0\.00/.test(out()) && /no se generan intereses/.test(out()), out().slice(0, 300));
+    setAmt('3000');
+    ok(G18, 'Panel: between minimum and no-interest shows the warning and the estimated interest', /Te faltan \$7,000\.00 para no generar intereses/.test(out()) && /Interés estimado \$[\d,.]+ estimado/.test(out()) && /La tasa es variable; el monto real puede cambiar/.test(out()) && /÷ 365 ×/.test(out()) && !/menor al mínimo/.test(out()), out());
+    setAmt('200');
+    ok(G18, 'Panel: below the minimum shows a clear warning', /Tu pago es menor al mínimo por \$300\.00/.test(out()) && !!doc.querySelector('#simOut .simrow.bad'), out().slice(0, 400));
+    sel.value = 'card_bancomer'; sel.dispatchEvent(new win.Event('change', { bubbles:true }));
+    ok(G18, 'Panel: switching card works; balance not captured → "sin capturar"', /Saldo que quedaría sin capturar/.test(out()) && !/Interés estimado/.test(out()), out().slice(0, 300));
+    Object.assign(St.data.Cards[0], { statement_balance: 5000, minimum_payment: 300, no_interest_payment: 5000 });
+    sel.dispatchEvent(new win.Event('change', { bubbles:true })); setAmt('1000');
+    ok(G18, 'Panel: card without rate → "sin tasa"', /Interés estimado sin tasa/.test(out()), out().slice(-400));
+    ok(G18, 'Panel: unallocated cash shows "No cambia" and the fixed text', /Dinero no asignado No cambia Pagar la tarjeta no cambia tu dinero no asignado, porque las compras ya se restan en su fecha de pago\. Lo que cambia es tu saldo en el banco y el interés que te cobran\./.test(out()));
+    Object.assign(St.data.Cards[0], { statement_balance: '', minimum_payment: '', no_interest_payment: '' });
+    doc.querySelector('#simClose').click();
+    check(G18, 'Unallocated cash and every summary figure unchanged', JSON.stringify(BT.monthSummary(St.data, cm)), sumBefore);
+    const lsAfter = JSON.stringify(Object.keys(win.localStorage).sort().map(k => [k, win.localStorage.getItem(k)]));
+    check(G18, 'Writes nothing: no sheet calls, no pending sync, same data, same localStorage', [calls, St.pending(), JSON.stringify(St.data) === dataBefore, lsAfter === lsBefore, dlg.open], [0, 0, true, true, false]);
+    win.fetch = keep.fetch; St.data = keep.data; St.dirty = keep.dirty; St.persist(); win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 40)); BT.render();
+  }
+
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
   const G13 = 'Sync safety: new tab only';
   const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;

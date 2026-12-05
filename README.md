@@ -32,6 +32,10 @@ The bottom bar has three buttons on phone and desktop: **Inicio** (Dashboard), *
 
 Each category has a *type* (editable on the Budget screen): Spending, Bank fee, Transfer, Credit card payment, or Savings/debt plan line. The exclusions follow the type, so renaming a category doesn't break them. Savings lines are budget-only: they are not offered in the Add Expense form.
 
+### Card payment simulator
+
+On Tarjetas (Cards), **Simular pago** opens a calculator for one card (it can be switched in the panel): the amount you will pay and the payment date. It shows the balance left (statement balance − payment, or "sin capturar"), whether the payment covers the minimum and the no-interest payment, and an **estimated** interest = balance left × annual rate ÷ 365 × days from the payment date to the due date ("sin tasa" if the rate is missing). Unallocated cash does not change. The simulator saves nothing: no sheet writes, no localStorage writes, no rows.
+
 ### Credit card cash dates
 
 For a credit card purchase, the statement closes on `cutoff_day` of the purchase month if the purchase day is on or before `cutoff_day`, otherwise on `cutoff_day` of the next month. The cash date is the first `payment_day` after the close date. Days past the end of a short month fall on its last day. All values come from each card's settings. Changing a card's cutoff or payment day recalculates the cash dates of that card's existing expenses.
@@ -78,6 +82,7 @@ Open `tests.html` (for example https://dariomr98.github.io/budget-tracker/tests.
 - MXN and es-MX formatting, and income schedules for every frequency.
 - Accrued spending, cash flow, unallocated cash, savings rate, the essential split and 3-month averages.
 - Budget colour thresholds, advice rules, sheet row mapping and CSV round trip.
+- Card payment simulator: full payment, interest by days, below-minimum warning, "sin tasa", "sin capturar", unallocated cash unchanged and no writes.
 - Navigation: three-button bar, the eight Más items in order, each section opens and returns to Más, and Budget no longer shows Metas y fondos.
 - Metas y fondos: bars from real contributions only, suggested plan across months, unallocated cash per month, "Pagado desde Fondo" and the next fund period.
 - Month close (Foto del mes): saved amounts, frozen values, change warning, comparison in pesos and percent, and "sin cierre".

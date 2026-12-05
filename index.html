@@ -211,6 +211,16 @@ dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;pos
 .snapgrid .v{font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 details.more{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
 details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--gold);font-weight:600;font-size:.92rem}
+.simrow{padding:10px 0;border-bottom:1px solid var(--line)}
+.simrow:last-child{border-bottom:0}
+.simrow .hd{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.simrow .hd span{font-weight:600;min-width:0}
+.simrow .hd strong{white-space:nowrap;font-variant-numeric:tabular-nums}
+.simrow p{margin:4px 0 0;overflow-wrap:anywhere}
+.simrow.bad{background:var(--bad-bg);border-radius:10px;padding:10px;border-bottom:0;margin:6px 0}
+.simrow.warn{background:var(--warn-bg);border-radius:10px;padding:10px;border-bottom:0;margin:6px 0}
+.simrow.note{border-top:1px solid var(--line);border-bottom:0}
+.warn-t{color:var(--warn)}
 .goal{padding:12px 0;border-bottom:1px solid var(--line)}
 .goal:last-of-type{border-bottom:0}
 .goal .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
@@ -642,6 +652,34 @@ function setPaidFrom(d, e, goalId){
   const row = normalizeRow('GoalContributions', { id:'pf_'+e.id, goal_id: goalId, date: e.date, amount: e.amount, notes: e.description || e.category, paid_from:'sí' });
   if (i >= 0) d.GoalContributions[i] = row; else d.GoalContributions.push(row);
   return row;
+}
+/* ---------------- Card payment simulator (pure: reads one card, writes nothing) ---------------- */
+const SIM_UNALLOCATED_NOTE = 'Pagar la tarjeta no cambia tu dinero no asignado, porque las compras ya se restan en su fecha de pago. Lo que cambia es tu saldo en el banco y el interés que te cobran.';
+const capturedNum = v => v !== '' && v !== null && v !== undefined && isFinite(Number(v));
+/** Due date used by the simulator: the card's captured due date if it is not before the payment date, else its next payment day. */
+function simDueDate(card, payDate){ return (isISO(card.due_date) && card.due_date >= payDate) ? card.due_date : nextCardPayment(card, payDate); }
+/** Simulates paying `amount` on `payDate`. Statement balance not captured → status "sin capturar" and nothing else is calculated.
+    Interest (estimate) = balance left × annual rate ÷ 365 × days from the payment date to the due date, only when the payment is
+    below the no-interest payment (or, if that is not captured, below the statement balance). */
+function simulateCardPayment(card, amount, payDate){
+  const out = { card_id: card.id, amount: round2(amount), payDate, unallocatedChange: 0, note: SIM_UNALLOCATED_NOTE };
+  if (!capturedNum(card.statement_balance)) return Object.assign(out, { status: NOT_CAPTURED });
+  const balance = round2(card.statement_balance), remaining = round2(balance - amount);
+  const minimum = capturedNum(card.minimum_payment) ? round2(card.minimum_payment) : null;
+  const noInterest = capturedNum(card.no_interest_payment) ? round2(card.no_interest_payment) : null;
+  const due = isISO(payDate) ? simDueDate(card, payDate) : null;
+  const days = due ? Math.max(0, diffDays(payDate, due)) : null;
+  const meetsMinimum = minimum === null ? null : amount >= minimum;
+  const meetsNoInterest = noInterest === null ? null : amount >= noInterest;
+  const charges = noInterest !== null ? amount < noInterest : remaining > 0;
+  let interest = 0, interestStatus = 'sin interés';
+  if (charges){
+    if (!capturedNum(card.apr) || Number(card.apr) <= 0){ interest = null; interestStatus = 'sin tasa'; }
+    else if (days === null){ interest = null; interestStatus = 'sin fecha límite'; }
+    else { interest = round2(Math.max(0, remaining) * Number(card.apr) / 100 / 365 * days); interestStatus = 'estimado'; }
+  }
+  return Object.assign(out, { status: 'ok', balance, remaining, minimum, noInterest, meetsMinimum, meetsNoInterest, belowMinimum: meetsMinimum === false,
+    due, days, apr: capturedNum(card.apr) ? Number(card.apr) : null, interest, interestStatus });
 }
 function budgetStatus(planned, actual){
   if (!(planned > 0)) return actual > 0 ? 'red' : '';
@@ -1749,7 +1787,7 @@ function renderCards(){
       const util = Number(c.credit_limit)>0 && c.statement_balance!=='' ? Math.round(Number(c.statement_balance)/Number(c.credit_limit)*100) : null;
       const v = x => x===''||x===undefined ? '<span class="muted">—</span>' : money(x);
       return `<div class="card"><div class="row"><h3 style="margin:0">${esc(c.name)} <span class="muted">${c.last4?'•••• '+esc(c.last4):''}</span></h3><span class="spacer"></span>
-        ${days!==null && days<=7 ? `<span class="badge ${days<=2?'bad':'warn'}">⚠ Due in ${days} day${days===1?'':'s'}</span>`:''}<button class="btn sm" data-card="${esc(c.id)}">Edit</button></div>
+        ${days!==null && days<=7 ? `<span class="badge ${days<=2?'bad':'warn'}">⚠ Due in ${days} day${days===1?'':'s'}</span>`:''}<button class="btn sm" data-sim="${esc(c.id)}">Simular pago</button><button class="btn sm" data-card="${esc(c.id)}">Edit</button></div>
         <dl class="kv" style="margin-top:10px">
           <dt>Statement balance</dt><dd>${v(c.statement_balance)}</dd>
           <dt>Minimum payment</dt><dd>${v(c.minimum_payment)}</dd>
@@ -1766,6 +1804,55 @@ function renderCards(){
     <p class="muted small">Only the last 4 digits are stored. Never enter a full card number, CLABE or RFC.</p>`;
   $('#addCard').onclick = () => editCard(null);
   $('#main').querySelectorAll('[data-card]').forEach(b => b.onclick = () => editCard(b.dataset.card));
+  $('#main').querySelectorAll('[data-sim]').forEach(b => b.onclick = () => openPaymentSimulator(b.dataset.sim));
+}
+/* ---------------- Simular pago (panel; calculation only) ---------------- */
+function simResultsHtml(card, r){
+  const row = (k, v, help, cls='') => `<div class="simrow ${cls}"><div class="hd"><span>${k}</span><strong>${v}</strong></div><p class="muted small">${help}</p></div>`;
+  const fixed = row('Dinero no asignado', 'No cambia', esc(r.note), 'note');
+  if (r.status === NOT_CAPTURED) return row('Saldo que quedaría', esc(NOT_CAPTURED), `Captura el saldo del estado de cuenta de ${esc(card.name)} en Cards para simular el pago. Sin ese saldo no se calcula nada.`) + fixed;
+  let h = row('Saldo que quedaría', money(r.remaining), `Saldo del estado de cuenta ${money(r.balance)} menos el pago de ${money(r.amount)}.`, r.remaining < 0 ? 'warn' : '');
+  if (r.remaining < 0) h = h.replace('</p></div>', ` El pago es mayor que el saldo: quedaría un saldo a favor.</p></div>`);
+  h += row('Pago mínimo', r.minimum === null ? esc(NOT_CAPTURED) : money(r.minimum),
+    r.minimum === null ? 'No está capturado en Cards.' : r.meetsMinimum ? 'Tu pago alcanza el mínimo.' : `<strong class="neg">⚠ Tu pago es menor al mínimo por ${money(r.minimum - r.amount)}.</strong> No cubrir el mínimo puede generar comisiones, intereses moratorios y afectar tu historial.`,
+    r.meetsMinimum === false ? 'bad' : '');
+  h += row('Pago para no generar intereses', r.noInterest === null ? esc(NOT_CAPTURED) : money(r.noInterest),
+    r.noInterest === null ? 'No está capturado en Cards; se compara contra el saldo del estado de cuenta.' : r.meetsNoInterest ? 'Tu pago alcanza: no se generan intereses.' : `<strong class="warn-t">⚠ Te faltan ${money(r.noInterest - r.amount)} para no generar intereses.</strong>`,
+    r.meetsNoInterest === false && r.meetsMinimum !== false ? 'warn' : '');
+  const iv = r.interestStatus === 'estimado' ? `${money(r.interest)} <span class="badge warn">estimado</span>` : r.interestStatus === 'sin interés' ? money(0) : esc(r.interestStatus);
+  const ih = r.interestStatus === 'estimado' ? `${money(r.remaining)} × ${r.apr}% anual ÷ 365 × ${r.days} ${r.days===1?'día':'días'} (del ${esc(fmtDate(r.payDate))} a la fecha límite ${esc(fmtDate(r.due))}). La tasa es variable; el monto real puede cambiar.`
+    : r.interestStatus === 'sin tasa' ? 'La tasa anual de esta tarjeta no está capturada en Cards, así que no se estima el interés.'
+    : r.interestStatus === 'sin fecha límite' ? 'Falta el día de pago de la tarjeta para contar los días.'
+    : 'Con este pago no se generan intereses.';
+  h += row('Interés estimado', iv, ih);
+  return h + fixed;
+}
+function openPaymentSimulator(cardId){
+  const d = D(), dlg = $('#dlg'), form = $('#dlgForm');
+  if (!d.Cards.length) return;
+  let card = d.Cards.find(c => c.id === cardId) || d.Cards[0];
+  form.innerHTML = `<h2>Simular pago</h2>
+    <p class="muted small" style="margin-top:0">Solo es un cálculo: no guarda nada, no crea gastos ni pagos y no cambia tus datos.</p>
+    <label class="f"><span>Tarjeta</span><select id="simCard">${d.Cards.map(c=>opt(c.id, card.id, cardLabel(c))).join('')}</select></label>
+    <div class="form-grid">
+      <label class="f"><span>Monto que vas a pagar hoy</span><input id="simAmount" inputmode="decimal" placeholder="$0.00"></label>
+      <label class="f"><span>Fecha del pago</span><input id="simDate" type="date" value="${esc(todayISO())}"></label>
+    </div>
+    <div id="simOut" aria-live="polite"></div>
+    <div class="actions"><span class="spacer"></span><button type="button" class="btn primary" id="simClose">Cerrar</button></div>`;
+  const calc = () => {
+    card = d.Cards.find(c => c.id === $('#simCard').value) || card;
+    const raw = $('#simAmount').value.trim(), amount = raw === '' ? NaN : parseMoney(raw), date = $('#simDate').value;
+    const out = $('#simOut');
+    if (!capturedNum(card.statement_balance)){ out.innerHTML = simResultsHtml(card, simulateCardPayment(card, 0, date)); return; }
+    if (!isFinite(amount) || amount < 0){ out.innerHTML = `<p class="muted small">Escribe el monto que vas a pagar para ver el resultado. Saldo del estado de cuenta: ${money(card.statement_balance)}.</p>`; return; }
+    if (!isISO(date)){ out.innerHTML = '<p class="muted small">Elige la fecha del pago.</p>'; return; }
+    out.innerHTML = simResultsHtml(card, simulateCardPayment(card, amount, date));
+  };
+  form.oninput = calc; form.onchange = calc;
+  form.onsubmit = ev => { ev.preventDefault(); calc(); };
+  $('#simClose').onclick = () => dlg.close();
+  calc(); dlg.showModal();
 }
 function editCard(id){
   const d = D(), c = id ? d.Cards.find(x=>x.id===id) : { name:'', last4:'', cutoff_day:'', payment_day:'', payment_window_days:0, credit_limit:'', apr:'', apr_variable:'No', statement_balance:'', minimum_payment:'', no_interest_payment:'', due_date:'', notes:'' };
@@ -1882,7 +1969,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
-  goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
+  simulateCardPayment, simDueDate, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, parseMoney, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
 
