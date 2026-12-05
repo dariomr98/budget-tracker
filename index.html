@@ -205,6 +205,20 @@ dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;pos
 .snapgrid .v{font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 details.more{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
 details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--gold);font-weight:600;font-size:.92rem}
+.goal{padding:12px 0;border-bottom:1px solid var(--line)}
+.goal:last-of-type{border-bottom:0}
+.goal .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.goal .hd strong{min-width:0;overflow-wrap:anywhere}
+.gbar{height:12px;border-radius:6px;background:var(--surface-3);overflow:hidden;border:1px solid var(--line)}
+.gbar i{display:block;height:100%;border-radius:6px;background:var(--gold)}
+.gbar.sm{height:8px}
+.gnums{display:flex;justify-content:space-between;gap:8px;font-size:.88rem;margin-top:5px;font-variant-numeric:tabular-nums}
+.gnums span{min-width:0;overflow-wrap:anywhere}
+.goal .plan{font-size:.85rem;color:var(--ink-2);margin:6px 0 8px;overflow-wrap:anywhere}
+.goal .plan strong{color:var(--ink)}
+.goal .cashline{align-items:center}
+.gper{padding:8px 0;border-bottom:1px solid var(--line)}
+.gper:last-child{border-bottom:0}
 .snapcardrow{padding:8px 0;border-bottom:1px solid var(--line)}
 .snapcardrow:last-child{border-bottom:0}
 .snapcardrow .t{font-weight:600;margin-bottom:2px}
@@ -259,11 +273,13 @@ const TABLES = {
   Cards:     ['id','name','last4','cutoff_day','payment_day','payment_window_days','credit_limit','apr','apr_variable','statement_balance','minimum_payment','no_interest_payment','due_date','notes'],
   ImportLog: ['timestamp','action','details','rows'],
   IrregularIncome: ['id','date','source','amount','notes'], // added later: actual irregular payments only, no estimates
-  MonthSnapshots: ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards'] // added later: one frozen "Foto del mes" per closed month
+  MonthSnapshots: ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards'], // added later: one frozen "Foto del mes" per closed month
+  GoalsFunds: ['id','type','name','target_amount','target_date','frequency','event_amount','notes'], // added later: goals (type goal) and recurring funds (type recurring)
+  GoalContributions: ['id','goal_id','date','amount','notes','paid_from'] // added later: real contributions (paid_from "no") and expenses paid from a goal/fund (paid_from "sí", id = "pf_" + expense id)
 };
 const TABLE_NAMES = Object.keys(TABLES);
 const NUM_COLS = new Set(['amount','planned','cutoff_day','payment_day','payment_window_days','credit_limit','apr','statement_balance','minimum_payment','no_interest_payment','rows',
-  'income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees']);
+  'income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','target_amount','event_amount']);
 const JSON_COLS = new Set(['actuals','categories','income_items','cards']);
 const PAYMENT_METHODS = ['Debit Card','Cash','Bank Transfer','Credit Card'];
 const INCOME_TYPES = ['Employment','Self-Employed','Other'];
@@ -476,7 +492,10 @@ function monthSummary(d, mk){
   const sav = plannedSavings(d, mk);
   return {
     income, accrued: accruedTotal(d, mk), cashFlow: cash, plannedSavings: sav,
-    unallocated: round2(income - cash - sav),
+    // Metas y fondos: real contributions of the month are set aside; expenses paid from a goal/fund were already set aside, so the
+    // cash flow amount is given back here (once). Both are 0 without goals/funds, so the result is the same as before.
+    goalContributions: goalContributionsIn(d, mk), paidFromFunds: paidFromFundsCash(d, mk),
+    unallocated: round2(income - cash - sav - goalContributionsIn(d, mk) + paidFromFundsCash(d, mk)),
     savingsRate: income > 0 ? (income - cash) / income : null,
     // Ahorro planeado: plannedSavings (above) is the planned amount of the savings/debt lines (Fondo de Emergencia,
     // Diezmo, Otras Metas de Ahorro, Pagos Extra a Deuda); this is that amount ÷ income of the month.
@@ -505,7 +524,7 @@ function buildSnapshot(d, mk, closedAt, balances){
   return {
     month: mk, closed_at: closedAt || new Date().toISOString(),
     income, income_estimates_excluded: round2(inc.total - income),
-    accrued: accruedTotal(d, mk), cash_flow: cash, unallocated: round2(income - cash - sav), planned_savings: sav,
+    accrued: accruedTotal(d, mk), cash_flow: cash, unallocated: round2(income - cash - sav - goalContributionsIn(d, mk) + paidFromFundsCash(d, mk)), planned_savings: sav,
     bank_fees: round2(bankFees(d, mk).reduce((t,e)=>t+Number(e.amount||0),0)),
     categories: accruedByCategory(d, mk),
     income_items: real.map(i => ({ date:i.date, source:i.source, amount:round2(i.amount), irregular: !!i.irregular })),
@@ -549,6 +568,73 @@ function compareSnapshots(d, mkA, mkB){
   const cats = [...new Set([...Object.keys(ca), ...Object.keys(cb)])].sort((x,y) => Math.max(cb[y]||0, ca[y]||0) - Math.max(cb[x]||0, ca[x]||0) || x.localeCompare(y,'es'));
   for (const c of cats) rows.push(row('cat:'+c, c, 'category', A ? round2(ca[c]||0) : null, B ? round2(cb[c]||0) : null));
   return { a: { month: mkA, closed: !!A, status: A ? 'cerrado' : 'sin cierre' }, b: { month: mkB, closed: !!B, status: B ? 'cerrado' : 'sin cierre' }, rows };
+}
+/* ---------------- Metas y fondos (goals and recurring funds) ---------------- */
+const FUND_FREQ = { mensual:1, bimestral:2, anual:12 };
+const FREQ_LABEL = { mensual:'mensual', bimestral:'bimestral', anual:'anual' };
+const isYes = v => /^s[ií]$/i.test(String(v||'').trim());
+/** Same day n months later (clamped to the end of short months). */
+function addMonthsISO(iso, n){ const p = parseYMD(iso); return fmtYMD(clampDay(p.y, p.m + n, p.d)); }
+const contribRows = (d, gid) => (d.GoalContributions||[]).filter(r => r.goal_id === gid && isISO(r.date));
+/** Rows marking an expense as paid from a goal/fund; only those whose expense still exists count. */
+function paidFromRows(d){
+  const ids = new Set(d.Expenses.map(e => e.id));
+  return (d.GoalContributions||[]).filter(r => isYes(r.paid_from) && ids.has(String(r.id).replace(/^pf_/,'')));
+}
+const paidFromRowOf = (d, expId) => (d.GoalContributions||[]).find(r => r.id === 'pf_' + expId && isYes(r.paid_from)) || null;
+/** Real contributions dated in month mk (never plans). */
+function goalContributionsIn(d, mk){ return round2((d.GoalContributions||[]).filter(r => !isYes(r.paid_from) && monthOf(r.date) === mk).reduce((t,r)=>t+(Number(r.amount)||0),0)); }
+/** Cash flow of month mk that was paid from a goal/fund (already set aside by its contributions). */
+function paidFromFundsCash(d, mk){
+  const ids = new Set(paidFromRows(d).map(r => String(r.id).replace(/^pf_/,'')));
+  if (!ids.size) return 0;
+  return round2(cashFlowExpenses(d, mk).filter(e => ids.has(e.id)).reduce((t,e)=>t+Number(e.amount||0),0));
+}
+/** Goal progress: real contributions only. Paid-from rows are shown apart and never count as contributions. */
+function goalProgress(d, g){
+  const rows = contribRows(d, g.id), contributed = round2(rows.filter(r=>!isYes(r.paid_from)).reduce((t,r)=>t+(Number(r.amount)||0),0));
+  const used = round2(paidFromRows(d).filter(r => r.goal_id === g.id).reduce((t,r)=>t+(Number(r.amount)||0),0));
+  const target = Number(g.target_amount)||0;
+  return { contributed, used, target, pct: target > 0 ? contributed / target : 0 };
+}
+/** Recurring fund periods. Each payment (expense paid from the fund) closes a period; the next one starts at $0.
+    Contributions and payments on the same day: contributions first. Due date of period i = first due date + i × frequency. */
+function fundPeriods(d, g){
+  const step = FUND_FREQ[g.frequency] || 12, event = Number(g.event_amount)||0;
+  const paidIds = new Set(paidFromRows(d).map(r => r.id));
+  const rows = contribRows(d, g.id).filter(r => !isYes(r.paid_from) || paidIds.has(r.id))
+    .sort((a,b) => a.date.localeCompare(b.date) || (isYes(a.paid_from) - isYes(b.paid_from)));
+  const history = []; let cur = { contributed:0, items:[] };
+  for (const r of rows){
+    if (isYes(r.paid_from)){ history.push(Object.assign(cur, { paid: round2(Number(r.amount)||0), paid_date: r.date, contributed: round2(cur.contributed) })); cur = { contributed:0, items:[] }; }
+    else { cur.contributed += Number(r.amount)||0; cur.items.push(r); }
+  }
+  history.forEach((h,i) => { h.due = isISO(g.target_date) ? addMonthsISO(g.target_date, i*step) : ''; h.pct = event > 0 ? h.contributed / event : 0; });
+  cur.contributed = round2(cur.contributed);
+  cur.due = isISO(g.target_date) ? addMonthsISO(g.target_date, history.length*step) : '';
+  cur.pct = event > 0 ? cur.contributed / event : 0;
+  return { history, current: cur, event, step };
+}
+/** Months to save from today's month to the due date's month, both included (a due date in the current month = 1). */
+function monthsUntil(today, due){ const [fy,fm] = monthOf(today).split('-').map(Number), [ty,tm] = monthOf(due).split('-').map(Number); return (ty*12+tm) - (fy*12+fm) + 1; }
+/** Suggested monthly plan (information only, never recorded): what is still missing ÷ months left, rounded up to the cent. */
+function suggestedPlan(d, g, today){
+  let remaining, due;
+  if (g.type === 'recurring'){ const f = fundPeriods(d, g); remaining = Math.max(0, round2(f.event - f.current.contributed)); due = f.current.due; }
+  else { const p = goalProgress(d, g); remaining = Math.max(0, round2(p.target - p.contributed)); due = g.target_date; }
+  if (!isISO(due)) return { remaining, due:'', months:null, monthly:null, overdue:false };
+  const months = monthsUntil(today, due), overdue = due < today;
+  const monthly = remaining <= 0 ? 0 : (months < 1 ? remaining : Math.ceil(remaining / months * 100 - 1e-9) / 100);
+  return { remaining, due, months: Math.max(months, 0), monthly, overdue };
+}
+/** Marks (goalId) or unmarks ('') an expense as paid from a goal/fund. Keeps one GoalContributions row per expense in step with it. */
+function setPaidFrom(d, e, goalId){
+  d.GoalContributions = d.GoalContributions || [];
+  const i = d.GoalContributions.findIndex(r => r.id === 'pf_' + e.id);
+  if (!goalId){ if (i >= 0) d.GoalContributions.splice(i, 1); return null; }
+  const row = normalizeRow('GoalContributions', { id:'pf_'+e.id, goal_id: goalId, date: e.date, amount: e.amount, notes: e.description || e.category, paid_from:'sí' });
+  if (i >= 0) d.GoalContributions[i] = row; else d.GoalContributions.push(row);
+  return row;
 }
 function budgetStatus(planned, actual){
   if (!(planned > 0)) return actual > 0 ? 'red' : '';
@@ -707,7 +793,9 @@ function defaultData(){
     Cards: [ card('card_bancomer','Bancomer',3,23,0), card('card_amex','Amex',23,12,1) ],
     ImportLog: [],
     IrregularIncome: [],
-    MonthSnapshots: []
+    MonthSnapshots: [],
+    GoalsFunds: [],
+    GoalContributions: []
   };
 }
 
@@ -826,7 +914,7 @@ const Sheets = {
 };
 function mergeData(remote, local){
   const out = {};
-  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id, MonthSnapshots:o=>o.month };
+  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id, MonthSnapshots:o=>o.month, GoalsFunds:o=>o.id, GoalContributions:o=>o.id };
   for (const t of TABLE_NAMES){
     const seen = new Set((remote[t]||[]).map(keyOf[t]));
     out[t] = [...(remote[t]||[]), ...(local[t]||[]).filter(o => !seen.has(keyOf[t](o)))];
@@ -1046,7 +1134,7 @@ function renderDashboard(){
       <div class="tile"><div class="k">Income</div><div class="v">${money(s.income)}</div><div class="s">${inc.items.length} payment${inc.items.length===1?'':'s'} dated this month${inc.items.some(i=>i.estimated)?' · includes estimates':''}</div></div>
       <div class="tile"><div class="k">Accrued spending</div><div class="v">${money(s.accrued)}</div><div class="s">By purchase date</div></div>
       <div class="tile"><div class="k">Cash flow</div><div class="v">${money(s.cashFlow)}</div><div class="s">By date money leaves the bank</div></div>
-      <div class="tile"><div class="k">Unallocated cash</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">After ${money(s.plannedSavings)} planned savings</div></div>
+      <div class="tile"><div class="k">Unallocated cash</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">After ${money(s.plannedSavings)} planned savings${s.goalContributions ? ` · ${money(s.goalContributions)} aportado a metas y fondos` : ''}${s.paidFromFunds ? ` · ${money(s.paidFromFunds)} pagado desde fondos no se resta otra vez` : ''}</div></div>
       <div class="tile" id="tilePlannedSavings"><div class="k">Ahorro planeado</div><div class="v">${s.plannedSavingsRate===null?'—':Math.round(s.plannedSavingsRate*100)+'%'}</div><div class="s">${money(s.plannedSavings)} planeados · Fondo, Diezmo, Otras metas y pagos extra a deuda</div></div>
     </div>
     ${snapshotCard(d, mk, today)}
@@ -1187,6 +1275,7 @@ function renderAdd(){
         <label class="f"><span>Description</span><input name="description" value="${esc(f.description)}" placeholder="e.g. Walmart, Uber, Netflix"></label>
         <div class="f"><span class="flabel">Essential</span><div class="seg" id="essSeg"><button type="button" data-v="Yes">Yes</button><button type="button" data-v="No">No</button></div></div>
         <div class="f"><span class="flabel">Status</span><div class="seg" id="stSeg"><button type="button" data-v="Counted">Counted</button><button type="button" data-v="Excluded">Excluded</button></div></div>
+        ${(d.GoalsFunds||[]).length ? `<label class="f full"><span>Pagado desde Fondo</span><select name="paid_from">${opt('', editing && paidFromRowOf(d, editing.id) ? '-' : '', 'No')}${d.GoalsFunds.map(g=>opt(g.id, editing && paidFromRowOf(d, editing.id) ? paidFromRowOf(d, editing.id).goal_id : '', `${g.name} (${g.type==='recurring'?'fondo':'meta'})`)).join('')}</select></label>` : ''}
         <label class="f full"><span>Notes</span><input name="notes" value="${esc(f.notes)}" placeholder="Optional"></label>
       </div>
       <button class="btn primary big" type="submit">${editing ? 'Save changes' : 'Save expense'}</button>
@@ -1225,7 +1314,9 @@ function renderAdd(){
     e.cash_date = computeCashDate(e, d.Cards);
     if (!editing) d.Expenses.push(normalizeRow('Expenses', e));
     LS.set('lastForm', { category:e.category, payment_method:pm, card_id:form.card_id.value, essential:ess });
-    saveTables('Expenses');
+    const pfSel = form.elements.paid_from, hadPf = !!paidFromRowOf(d, e.id);
+    if (pfSel && (pfSel.value || hadPf)){ setPaidFrom(d, d.Expenses.find(x=>x.id===e.id) || e, pfSel.value); saveTables('Expenses', 'GoalContributions'); }
+    else saveTables('Expenses');
     if (editing){ UI.editId = null; toast('Expense updated.'); location.hash = '#log'; return; }
     toast(`Saved ${money(amount)} · ${e.category}`);
     UI.form = { date: e.date, category: e.category, payment_method: pm, card_id: form.card_id.value, essential: ess, status:'Counted' };
@@ -1233,7 +1324,7 @@ function renderAdd(){
   };
   if (editing){
     $('#cancelEdit').onclick = () => { UI.editId = null; location.hash = '#log'; };
-    $('#delExp').onclick = () => { if (confirm('Delete this expense?')){ d.Expenses.splice(d.Expenses.indexOf(editing),1); UI.editId=null; saveTables('Expenses'); toast('Expense deleted.'); location.hash='#log'; } };
+    $('#delExp').onclick = () => { if (confirm('Delete this expense?')){ d.Expenses.splice(d.Expenses.indexOf(editing),1); UI.editId=null; if (paidFromRowOf(d, editing.id)){ setPaidFrom(d, editing, ''); saveTables('Expenses','GoalContributions'); } else saveTables('Expenses'); toast('Expense deleted.'); location.hash='#log'; } };
   }
 }
 
@@ -1266,7 +1357,7 @@ function renderLog(){
       <div class="row"><strong>${list.length} expense${list.length===1?'':'s'}</strong><span class="spacer"></span><span>Counted total: <strong>${money(total)}</strong></span></div>
       ${list.length ? `<ul class="list">${list.map(e => `<li class="exp${e.status==='Excluded'?' excluded':''}">
         ${catBadge(e.category)}<div class="main"><div class="t">${esc(e.description || e.subcategory || e.category)}</div>
-        <div class="sub">${esc(fmtDate(e[key]))}${key==='date' && e.cash_date!==e.date ? ` · cash ${esc(fmtDate(e.cash_date))}` : key==='cash_date' && e.cash_date!==e.date ? ` · bought ${esc(fmtDate(e.date))}` : ''} · ${esc(e.category)}${e.subcategory?' › '+esc(e.subcategory):''} · ${esc(e.payment_method==='Credit Card' ? cardLabel(cardById(e.card_id))||'Credit Card' : e.payment_method)}${e.essential==='No'?' · non-essential':''}${e.status==='Excluded'?' · <span class="badge">Excluded</span>':''}</div></div>
+        <div class="sub">${esc(fmtDate(e[key]))}${key==='date' && e.cash_date!==e.date ? ` · cash ${esc(fmtDate(e.cash_date))}` : key==='cash_date' && e.cash_date!==e.date ? ` · bought ${esc(fmtDate(e.date))}` : ''} · ${esc(e.category)}${e.subcategory?' › '+esc(e.subcategory):''} · ${esc(e.payment_method==='Credit Card' ? cardLabel(cardById(e.card_id))||'Credit Card' : e.payment_method)}${e.essential==='No'?' · non-essential':''}${e.status==='Excluded'?' · <span class="badge">Excluded</span>':''}${paidFromRowOf(d, e.id) ? ` · <span class="badge good">Pagado desde Fondo</span>` : ''}</div></div>
         <div class="amt">${money(e.amount)}</div>
         <div class="acts"><button class="btn sm" data-edit="${esc(e.id)}" aria-label="Edit">Edit</button>
         <button class="btn sm danger" data-del="${esc(e.id)}" aria-label="Delete">✕</button></div></li>`).join('')}</ul>` : '<p class="muted small">No expenses match these filters.</p>'}
@@ -1279,7 +1370,7 @@ function renderLog(){
   $('#main').querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { UI.editId = b.dataset.edit; UI.form = null; location.hash = '#add'; });
   $('#main').querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     const i = d.Expenses.findIndex(e=>e.id===b.dataset.del);
-    if (i>=0 && confirm(`Delete "${d.Expenses[i].description||d.Expenses[i].category}" (${money(d.Expenses[i].amount)})?`)){ d.Expenses.splice(i,1); saveTables('Expenses'); toast('Expense deleted.'); renderLog(); }
+    if (i>=0 && confirm(`Delete "${d.Expenses[i].description||d.Expenses[i].category}" (${money(d.Expenses[i].amount)})?`)){ const gone = d.Expenses.splice(i,1)[0]; if (paidFromRowOf(d, gone.id)){ setPaidFrom(d, gone, ''); saveTables('Expenses','GoalContributions'); } else saveTables('Expenses'); toast('Expense deleted.'); renderLog(); }
   });
 }
 
@@ -1314,6 +1405,7 @@ function renderBudget(){
         </tfoot></table></div>
       <p class="muted small">3-month average uses the three previous months and excludes bank fees, transfers and credit card payments.</p>
     </div>
+    ${goalsCard(d)}
     ${compareCard(d)}
     <div class="card"><div class="row"><h3 style="margin:0">Categories</h3><span class="spacer"></span><button class="btn sm primary" id="addCat">Add category</button></div>
       <ul class="list">${d.Categories.map((c,i)=>`<li>${catBadge(c.name)}<div class="main"><div class="t">${esc(c.name)}${c.active==='No'?' <span class="badge">hidden</span>':''}</div><div class="sub">${esc(KIND_LABEL[c.kind]||c.kind)}</div></div><button class="btn sm" data-cat="${i}">Edit</button></li>`).join('')}</ul>
@@ -1334,8 +1426,103 @@ function renderBudget(){
     saveTables('Budget'); renderBudget(); toast('Plan copied.');
   };
   bindCompareCard();
+  bindGoalsCard(d);
   $('#addCat').onclick = () => editCategory(-1);
   $('#main').querySelectorAll('[data-cat]').forEach(b => b.onclick = () => editCategory(Number(b.dataset.cat)));
+}
+/* ---------------- Metas y fondos (inside Budget) ---------------- */
+const pctTxt = p => Math.round(p*100) + '%';
+const gbar = (p, label, sm) => `<div class="gbar${sm?' sm':''}" role="img" aria-label="${esc(label)}"><i style="width:${Math.max(0, Math.min(100, Math.round(p*1000)/10))}%"></i></div>`;
+function goalsCard(d){
+  const today = todayISO(), items = d.GoalsFunds || [];
+  const planTxt = pl => pl.monthly === null ? '' : pl.remaining <= 0 ? '<strong>Completo</strong>' :
+    pl.overdue ? `Plan sugerido: <strong>${money(pl.monthly)}</strong> ahora (la fecha ya pasó)` :
+    `Plan sugerido: <strong>${money(pl.monthly)}/mes</strong> durante ${pl.months} ${pl.months===1?'mes':'meses'} (faltan ${money(pl.remaining)})`;
+  const aportes = (g, rows, title = 'Aportes') => `<details class="more"><summary>${title} (${rows.length})</summary>${rows.length ? rows.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(r=>`<div class="cashline"><span>${esc(fmtDate(r.date))}${r.notes?' · '+esc(r.notes):''}</span><span class="row" style="gap:6px;flex-wrap:nowrap"><strong>${money(r.amount)}</strong><button class="btn sm danger" data-gcdel="${esc(r.id)}" aria-label="Borrar aporte">✕</button></span></div>`).join('') : '<p class="muted small">Sin aportes todavía.</p>'}</details>`;
+  const one = g => {
+    const pl = suggestedPlan(d, g, today);
+    if (g.type === 'recurring'){
+      const f = fundPeriods(d, g), c = f.current, rows = c.items;
+      return `<div class="goal" data-goal="${esc(g.id)}"><div class="hd"><strong>${esc(g.name)}</strong><span class="badge">Fondo ${esc(FREQ_LABEL[g.frequency]||g.frequency)}</span></div>
+        <div class="small muted" style="margin-bottom:6px">Periodo actual${c.due?` · próximo pago ${esc(fmtDate(c.due))}`:''}</div>
+        ${gbar(c.pct, `${pctTxt(c.pct)} del periodo actual`)}
+        <div class="gnums"><span>${money(c.contributed)} de ${money(f.event)}</span><strong>${pctTxt(c.pct)}</strong></div>
+        <div class="plan">${planTxt(pl)}${pl.remaining>0 && f.step>1 ? ` · ritmo normal ${money(Math.ceil(f.event/f.step*100)/100)}/mes` : ''}</div>
+        <div class="row"><button class="btn sm primary" data-gadd="${esc(g.id)}">Aportar</button><button class="btn sm" data-gedit="${esc(g.id)}">Editar</button></div>
+        ${aportes(g, rows, 'Aportes del periodo actual')}
+        <details class="more"><summary>Periodos anteriores (${f.history.length})</summary>${f.history.length ? f.history.slice().reverse().map(h=>`<div class="gper"><div class="gnums" style="margin:0 0 5px"><span>${h.due?`Pago de ${esc(fmtDate(h.due))}`:'Periodo'} · pagado el ${esc(fmtDate(h.paid_date))}</span><strong>${pctTxt(h.pct)}</strong></div>${gbar(h.pct, `${pctTxt(h.pct)} aportado`, true)}<div class="gnums"><span>Aportado ${money(h.contributed)} · pagado ${money(h.paid)}</span></div></div>`).join('') : '<p class="muted small">Todavía no hay pagos desde este fondo.</p>'}</details>
+      </div>`;
+    }
+    const p = goalProgress(d, g), rows = contribRows(d, g.id).filter(r=>!isYes(r.paid_from));
+    return `<div class="goal" data-goal="${esc(g.id)}"><div class="hd"><strong>${esc(g.name)}</strong><span class="badge good">Meta</span></div>
+      ${gbar(p.pct, `${pctTxt(p.pct)} de la meta`)}
+      <div class="gnums"><span>${money(p.contributed)} de ${money(p.target)}</span><strong>${pctTxt(p.pct)}</strong></div>
+      <div class="plan">${isISO(g.target_date)?`Fecha objetivo: ${esc(fmtDate(g.target_date))}. `:''}${planTxt(pl)}${p.used?` · pagado desde la meta: ${money(p.used)}`:''}</div>
+      <div class="row"><button class="btn sm primary" data-gadd="${esc(g.id)}">Aportar</button><button class="btn sm" data-gedit="${esc(g.id)}">Editar</button></div>
+      ${aportes(g, rows)}
+    </div>`;
+  };
+  return `<div class="card" id="goals"><h3>Metas y fondos</h3>
+    <div class="row"><button class="btn sm" id="newGoal">Nueva meta</button><button class="btn sm" id="newFund">Nuevo fondo</button></div>
+    <p class="muted small">Las barras usan solo aportes reales. El plan sugerido es informativo y no se registra. Cada aporte resta del dinero no asignado del mes de su fecha.</p>
+    ${items.length ? items.map(one).join('') : '<p class="muted small">Aún no tienes metas ni fondos.</p>'}
+  </div>`;
+}
+function bindGoalsCard(d){
+  const m = $('#goals'); if (!m) return;
+  $('#newGoal').onclick = () => editGoal(null, 'goal');
+  $('#newFund').onclick = () => editGoal(null, 'recurring');
+  m.querySelectorAll('[data-gedit]').forEach(b => b.onclick = () => editGoal(b.dataset.gedit));
+  m.querySelectorAll('[data-gadd]').forEach(b => b.onclick = () => addContribution(b.dataset.gadd));
+  m.querySelectorAll('[data-gcdel]').forEach(b => b.onclick = () => {
+    const i = d.GoalContributions.findIndex(r => r.id === b.dataset.gcdel); if (i < 0) return;
+    const r = d.GoalContributions[i];
+    if (confirm(`¿Borrar el aporte de ${money(r.amount)} del ${fmtDate(r.date)}?`)){ d.GoalContributions.splice(i,1); saveTables('GoalContributions'); renderBudget(); toast('Aporte borrado.'); }
+  });
+}
+function addContribution(gid){
+  const d = D(), g = (d.GoalsFunds||[]).find(x => x.id === gid); if (!g) return;
+  openForm(`Aportar a ${g.name}`, [
+    { name:'amount', label:'Monto del aporte', type:'money' },
+    { name:'date', label:'Fecha del aporte', type:'date' },
+    { name:'notes', label:'Notas (opcional)' }
+  ], { amount:'', date: todayISO(), notes:'' }, v => {
+    const amount = parseMoney(v.amount);
+    if (!(amount > 0)) return 'Captura un monto mayor que cero.';
+    if (!isISO(v.date)) return 'Captura una fecha válida.';
+    d.GoalContributions = d.GoalContributions || [];
+    d.GoalContributions.push(normalizeRow('GoalContributions', { id: uid('gc_'), goal_id: g.id, date: v.date, amount, notes: v.notes.trim(), paid_from:'no' }));
+    saveTables('GoalContributions'); renderBudget(); toast(`Aporte de ${money(amount)} · ${g.name}`);
+  });
+  const sub = $('#dlgForm button[type=submit]'); if (sub) sub.textContent = 'Aportar';
+}
+function editGoal(id, type){
+  const d = D(); d.GoalsFunds = d.GoalsFunds || [];
+  const g = id ? d.GoalsFunds.find(x => x.id === id) : null; if (id && !g) return;
+  const t = g ? g.type : type, rec = t === 'recurring';
+  const f = rec && g ? fundPeriods(d, g) : null;
+  const v0 = g ? { name:g.name, target_amount: g.target_amount===''?'':Number(g.target_amount).toFixed(2), event_amount: g.event_amount===''?'':Number(g.event_amount).toFixed(2),
+    frequency: g.frequency || 'anual', target_date: rec ? (f.current.due || '') : g.target_date, notes: g.notes } : { name:'', target_amount:'', event_amount:'', frequency:'anual', target_date:'', notes:'' };
+  const fields = rec ? [
+    { name:'name', label:'Nombre del fondo' }, { name:'event_amount', label:'Monto por evento', type:'money' },
+    { name:'frequency', label:'Frecuencia', type:'select', options:[['mensual','Mensual'],['bimestral','Bimestral'],['anual','Anual']] },
+    { name:'target_date', label:'Próximo pago', type:'date' }, { name:'notes', label:'Notas (opcional)' }
+  ] : [
+    { name:'name', label:'Nombre de la meta' }, { name:'target_amount', label:'Monto objetivo', type:'money' },
+    { name:'target_date', label:'Fecha objetivo', type:'date' }, { name:'notes', label:'Notas (opcional)' }
+  ];
+  const used = g && (d.GoalContributions||[]).some(r => r.goal_id === g.id);
+  openForm(g ? `Editar ${rec?'fondo':'meta'}` : (rec ? 'Nuevo fondo recurrente' : 'Nueva meta'), fields, v0, v => {
+    const name = v.name.trim(); if (!name) return 'Escribe un nombre.';
+    const amt = parseMoney(rec ? v.event_amount : v.target_amount); if (!(amt > 0)) return 'Captura un monto mayor que cero.';
+    if (!isISO(v.target_date)) return rec ? 'Captura la fecha del próximo pago.' : 'Captura la fecha objetivo.';
+    // Funds keep the first due date; the next one follows from the payments already made.
+    const stored = rec && f ? addMonthsISO(v.target_date, -f.history.length * (FUND_FREQ[v.frequency]||12)) : v.target_date;
+    const row = normalizeRow('GoalsFunds', { id: g ? g.id : uid('g_'), type: rec ? 'recurring' : 'goal', name, target_amount: rec ? '' : amt, target_date: stored,
+      frequency: rec ? v.frequency : '', event_amount: rec ? amt : '', notes: v.notes.trim() });
+    if (g) Object.assign(g, row); else d.GoalsFunds.push(row);
+    saveTables('GoalsFunds'); renderBudget(); toast(g ? 'Guardado.' : `${rec?'Fondo':'Meta'} creado: ${name}`);
+  }, g ? { label:'Borrar', disabled: used, title: used ? 'Tiene aportes o pagos: no se puede borrar' : '', run(){ d.GoalsFunds.splice(d.GoalsFunds.indexOf(g),1); saveTables('GoalsFunds'); renderBudget(); } } : null);
 }
 /* ---------------- Comparar (inside Budget) ---------------- */
 function compareMonths(d){
@@ -1643,6 +1830,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
+  goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, parseMoney, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
 

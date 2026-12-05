@@ -405,6 +405,100 @@ async function run(BT, win){
     St.data = keep.data; St.dirty = keep.dirty; win.confirm = keep.confirm; win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 30)); BT.render(); doc.querySelector('[data-mnext="dash"]').click();
   }
 
+  // ---- Metas y fondos (goals and recurring funds)
+  const G16 = 'Metas y fondos';
+  const dg = BT.defaultData();
+  dg.Income = [ Object.assign({}, salary) ];              // $40,000 every month (15th and 30th)
+  const carro = BT.normalizeRow('GoalsFunds', { id:'g_carro', type:'goal', name:'Carro', target_amount:150000, target_date:'2027-12-15', notes:'' });
+  const mant  = BT.normalizeRow('GoalsFunds', { id:'g_mant', type:'recurring', name:'Mantenimiento del carro', frequency:'anual', event_amount:12000, target_date:'2027-03-10', notes:'' });
+  dg.GoalsFunds = [carro, mant];
+  const GC = (id, gid, date, amount, paid='no') => BT.normalizeRow('GoalContributions', { id, goal_id:gid, date, amount, notes:'', paid_from:paid });
+  dg.GoalContributions = [ GC('c1','g_carro','2026-11-05',3000), GC('c2','g_carro','2026-12-02',2000), GC('c3','g_mant','2026-11-20',1000) ];
+  const base = BT.monthSummary(BT.defaultData(), '2026-11');
+  // bar = real contributions only
+  check(G16, 'Goal bar uses real contributions only ($5,000 of $150,000)', (({contributed,target})=>({contributed,target}))(BT.goalProgress(dg, carro)), { contributed:5000, target:150000 });
+  dg.Budget = [ { month:'2026-11', category:'Otras Metas de Ahorro', planned:9000 }, { month:'2026-12', category:'Otras Metas de Ahorro', planned:9000 } ];
+  check(G16, 'Plans never move the bar (savings lines planned: still $5,000)', BT.goalProgress(dg, carro).contributed, 5000);
+  check(G16, 'Suggested plan is not recorded as a contribution', [BT.suggestedPlan(dg, carro, '2026-11-10').monthly > 0, dg.GoalContributions.length, BT.goalProgress(dg, carro).contributed], [true, 3, 5000]);
+  dg.Budget = [];
+  // suggested plan with dates in different months
+  check(G16, 'Plan: Nov 2026 → Dec 2027 = 14 months, $145,000 missing → $10,357.15/mes (rounded up)', (({months,monthly,remaining})=>({months,monthly,remaining}))(BT.suggestedPlan(dg, carro, '2026-11-10')), { months:14, monthly:10357.15, remaining:145000 });
+  check(G16, 'Plan: Jun 2027 → Dec 2027 = 7 months → $20,714.29/mes', (({months,monthly})=>({months,monthly}))(BT.suggestedPlan(dg, carro, '2027-06-30')), { months:7, monthly:20714.29 });
+  check(G16, 'Plan: target month itself = 1 month → everything missing', (({months,monthly})=>({months,monthly}))(BT.suggestedPlan(dg, carro, '2027-12-01')), { months:1, monthly:145000 });
+  check(G16, 'Plan: past target date → overdue, all at once', (({overdue,monthly})=>({overdue,monthly}))(BT.suggestedPlan(dg, carro, '2028-01-05')), { overdue:true, monthly:145000 });
+  check(G16, 'Plan, annual fund: Nov 2026 → Mar 2027 = 5 months, $11,000 missing → $2,200/mes', (({months,monthly,due})=>({months,monthly,due}))(BT.suggestedPlan(dg, mant, '2026-11-10')), { months:5, monthly:2200, due:'2027-03-10' });
+  check(G16, 'Months between: Dec → Feb of next year = 3 (both included)', BT.monthsUntil('2026-12-20', '2027-02-01'), 3);
+  // contributions subtract from unallocated cash in the month of their date
+  const sNov = BT.monthSummary(dg, '2026-11'), sDec = BT.monthSummary(dg, '2026-12'), sOct = BT.monthSummary(dg, '2026-10');
+  check(G16, 'Nov: $3,000 + $1,000 contributed → unallocated $40,000 − $4,000', [sNov.goalContributions, sNov.unallocated], [4000, 36000]);
+  check(G16, 'Dec: only the Dec contribution ($2,000)', [sDec.goalContributions, sDec.unallocated], [2000, 38000]);
+  check(G16, 'Oct: no contributions → unchanged', [sOct.goalContributions, sOct.unallocated], [0, 40000]);
+  check(G16, 'Contributions do not change income, accrued, cash flow or planned savings', [sNov.income, sNov.accrued, sNov.cashFlow, sNov.plannedSavings, sNov.plannedSavingsRate], [40000, 0, 0, 0, 0]);
+  check(G16, 'Without goals/funds the summary is the same as before', [base.unallocated, base.goalContributions, base.paidFromFunds], [0, 0, 0]);
+  // paid from a fund: counts in accrued and cash flow, not subtracted again from unallocated
+  const EX = (id, date, pm, amount, card='') => { const e = BT.normalizeRow('Expenses', { id, date, category:'Transporte', description:'Servicio', payment_method:pm, amount, essential:'Yes', card_id:card, status:'Counted' }); e.cash_date = BT.computeCashDate(e, dg.Cards); return e; };
+  const tire = EX('e_tire', '2027-03-08', 'Debit Card', 11500);
+  dg.Expenses.push(tire);
+  const before = BT.monthSummary(dg, '2027-03');
+  BT.setPaidFrom(dg, tire, 'g_mant');
+  const after = BT.monthSummary(dg, '2027-03');
+  check(G16, 'Without the mark: unallocated = $40,000 − $11,500', before.unallocated, 28500);
+  check(G16, 'Paid from fund: still in accrued and cash flow', [after.accrued, after.cashFlow], [11500, 11500]);
+  check(G16, 'Paid from fund: not subtracted again from unallocated ($40,000)', [after.paidFromFunds, after.unallocated], [11500, 40000]);
+  check(G16, 'Paid-from row: id pf_ + expense id, paid_from "sí", mirrors the expense', (({id,goal_id,date,amount,paid_from})=>({id,goal_id,date,amount,paid_from}))(dg.GoalContributions.find(r=>r.id==='pf_e_tire')), { id:'pf_e_tire', goal_id:'g_mant', date:'2027-03-08', amount:11500, paid_from:'sí' });
+  const cc = EX('e_cc', '2027-03-25', 'Credit Card', 2000, 'card_amex'); dg.Expenses.push(cc); BT.setPaidFrom(dg, cc, 'g_carro');
+  check(G16, 'Credit card paid from goal: given back in its cash month (May 12), not March', [cc.cash_date, BT.monthSummary(dg,'2027-03').paidFromFunds, BT.monthSummary(dg,'2027-05').paidFromFunds, BT.monthSummary(dg,'2027-05').unallocated], ['2027-05-12', 11500, 2000, 40000]);
+  check(G16, 'A payment from a goal is not a contribution (bar unchanged)', [BT.goalProgress(dg, carro).contributed, BT.goalProgress(dg, carro).used], [5000, 2000]);
+  BT.setPaidFrom(dg, cc, '');
+  check(G16, 'Unmarking removes only its own row', [dg.GoalContributions.some(r=>r.id==='pf_e_cc'), BT.monthSummary(dg,'2027-05').paidFromFunds, dg.GoalContributions.length], [false, 0, 4]);
+  // recurring fund: next period at zero after paying, history kept
+  const fp = BT.fundPeriods(dg, mant);
+  check(G16, 'Fund paid: next period starts at $0', [fp.current.contributed, fp.current.pct, fp.current.due], [0, 0, '2028-03-10']);
+  check(G16, 'Fund paid: previous period kept in history', fp.history.map(h=>[h.due, h.contributed, h.paid, h.paid_date]), [['2027-03-10', 1000, 11500, '2027-03-08']]);
+  dg.GoalContributions.push(GC('c4','g_mant','2027-03-20',500));
+  check(G16, 'New contribution after paying goes to the new period only', [BT.fundPeriods(dg, mant).current.contributed, BT.fundPeriods(dg, mant).history[0].contributed], [500, 1000]);
+  check(G16, 'Plan for the next event uses the new period (Apr 2027 → Mar 2028 = 12 months, $11,500 missing)', (({months,monthly})=>({months,monthly}))(BT.suggestedPlan(dg, mant, '2027-04-01')), { months:12, monthly:958.34 });
+  const bim = BT.normalizeRow('GoalsFunds', { id:'g_bim', type:'recurring', name:'Gas', frequency:'bimestral', event_amount:900, target_date:'2027-01-31' });
+  check(G16, 'Bimonthly due dates clamp to short months (Jan 31 → Mar 31 → May 31; Feb 28 when needed)', [BT.addMonthsISO('2027-01-31', 2), BT.addMonthsISO('2027-01-31', 1)], ['2027-03-31', '2027-02-28']);
+  check(G16, 'Sheet rows round trip (GoalsFunds, GoalContributions)', [BT.rowsToObjects('GoalsFunds', [BT.TABLES.GoalsFunds, BT.toRowArray('GoalsFunds', bim)])[0], BT.rowsToObjects('GoalContributions', [BT.TABLES.GoalContributions, BT.toRowArray('GoalContributions', dg.GoalContributions[0])])[0]], [bim, dg.GoalContributions[0]]);
+  check(G16, 'Foto del mes uses the same unallocated cash (Nov: −$4,000 contributed)', BT.buildSnapshot(dg, '2026-11').unallocated, 36000);
+  {
+    const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty, confirm: win.confirm };
+    const n0 = new Date(), today = `${n0.getFullYear()}-${String(n0.getMonth()+1).padStart(2,'0')}-${String(n0.getDate()).padStart(2,'0')}`, cm = today.slice(0,7);
+    const du = BT.defaultData(); du.Income = [];
+    du.GoalsFunds = [ BT.normalizeRow('GoalsFunds', { id:'g1', type:'goal', name:'Carro', target_amount:150000, target_date: BT.addMonths(cm, 12)+'-15' }),
+                      BT.normalizeRow('GoalsFunds', { id:'g2', type:'recurring', name:'Mantenimiento', frequency:'anual', event_amount:12000, target_date: cm+'-28' }) ];
+    du.GoalContributions = [ GC('u1','g1', cm+'-01', 30000), GC('u2','g2', cm+'-01', 6000) ];
+    du.Budget = [ { month: cm, category:'Otras Metas de Ahorro', planned: 99999 } ];
+    St.data = du; St.dirty = {}; win.confirm = () => true;
+    win.location.hash = '#budget'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    const w = id => doc.querySelector(`#goals [data-goal="${id}"] .gbar i`).style.width;
+    check(G16, 'Budget → Metas y fondos: bars from contributions only (20% and 50%)', [w('g1'), w('g2')], ['20%', '50%']);
+    ok(G16, 'Section shows "plan sugerido" as information', /Plan sugerido: \$[\d,]+\.\d\d\/mes/.test(doc.querySelector('#goals [data-goal="g1"] .plan').textContent), doc.querySelector('#goals [data-goal="g1"] .plan').textContent);
+    ok(G16, 'Metas y fondos is inside Budget, no new tab in the bottom bar', doc.querySelectorAll('#nav a').length === 7 && !!doc.querySelector('#main #goals'));
+    doc.querySelector('[data-gadd="g1"]').click();
+    const fm = doc.querySelector('#dlgForm'); fm.querySelector('#fld_amount').value = '1,500'; fm.querySelector('#fld_date').value = cm + '-03'; fm.requestSubmit();
+    const added = St.data.GoalContributions.find(r => r.goal_id==='g1' && r.amount===1500);
+    check(G16, '"Aportar" saves amount and date as a real contribution', added && [added.date, added.paid_from, St.dirty.GoalContributions > 0], [cm+'-03', 'no', true]);
+    check(G16, 'Bar moves after the contribution (31,500 / 150,000 = 21%)', w('g1'), '21%');
+    // pay the fund from Add Expense
+    win.location.hash = '#add'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    const xf = doc.querySelector('#expForm');
+    ok(G16, 'Add Expense offers "Pagado desde Fondo"', xf.elements.paid_from && [...xf.elements.paid_from.options].map(o=>o.textContent).join('|') === 'No|Carro (meta)|Mantenimiento (fondo)');
+    xf.amount.value = '11,800'; xf.date.value = cm + '-05'; xf.payment_method.value = 'Debit Card'; xf.elements.paid_from.value = 'g2'; xf.requestSubmit();
+    const ex = St.data.Expenses.find(e => e.amount === 11800);
+    check(G16, 'Saved expense is linked as paid from the fund', ex && (({goal_id,amount,paid_from})=>({goal_id,amount,paid_from}))(St.data.GoalContributions.find(r=>r.id==='pf_'+ex.id)), { goal_id:'g2', amount:11800, paid_from:'sí' });
+    const sm = BT.monthSummary(St.data, cm);
+    check(G16, 'Month: counted in cash flow, contributions subtracted, payment not subtracted again', [sm.cashFlow, sm.unallocated], [11800, -137499] /* 0 income − 11,800 cash − 99,999 planned − 37,500 contributed + 11,800 paid from fund */);
+    win.location.hash = '#budget'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    const g2 = doc.querySelector('#goals [data-goal="g2"]');
+    ok(G16, 'Fund after paying: current period bar at 0% and next due date a year later', w('g2') === '0%' && /\$0\.00 de \$12,000\.00/.test(g2.querySelector('.gnums').textContent) && g2.textContent.includes(BT.fmtDate(BT.addMonthsISO(cm+'-28', 12))), g2.textContent.replace(/\s+/g,' ').slice(0,220));
+    ok(G16, 'Fund after paying: previous period visible in history (50%, paid $11,800)', /Periodos anteriores \(1\)/.test(g2.textContent) && /Aportado \$6,000\.00 · pagado \$11,800\.00/.test(g2.textContent) && g2.querySelector('.gper .gbar i').style.width === '50%', g2.textContent.replace(/\s+/g,' ').slice(0,400));
+    win.location.hash = '#log'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    ok(G16, 'Expenses list marks it "Pagado desde Fondo"', /Pagado desde Fondo/.test(doc.querySelector('#main').textContent));
+    St.data = keep.data; St.dirty = keep.dirty; win.confirm = keep.confirm; win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 30)); BT.render();
+  }
+
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
   const G13 = 'Sync safety: new tab only';
   const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;
@@ -431,24 +525,31 @@ async function run(BT, win){
     const a = await scenario(OLD_TABS, {});
     check(G13, 'Keeps the same spreadsheet ID (no new sheet)', [a.id, L.get('sheetId', null)], ['TEST_SHEET_ID','TEST_SHEET_ID']);
     check(G13, 'Never calls "create spreadsheet"', a.calls.filter(c=>c.method==='POST' && /\/spreadsheets$/.test(c.url)).length, 0);
-    check(G13, 'Only adds the missing tabs (IrregularIncome, MonthSnapshots)', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome','addSheet:MonthSnapshots']);
-    check(G13, 'Writes only the new tabs (headers)', writesOf(a.calls), ['IrregularIncome!A1','MonthSnapshots!A1']);
+    check(G13, 'Only adds the missing tabs (IrregularIncome, MonthSnapshots, GoalsFunds, GoalContributions)', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome','addSheet:MonthSnapshots','addSheet:GoalsFunds','addSheet:GoalContributions']);
+    check(G13, 'Writes only the new tabs (headers)', writesOf(a.calls), ['IrregularIncome!A1','MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1']);
     check(G13, 'Header row is id, date, source, amount, notes', a.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data.find(x=>x.range==='IrregularIncome!A1').values[0], ['id','date','source','amount','notes']);
-    ok(G13, 'Clears nothing outside the new tabs', clearsOf(a.calls).every(r=>r.startsWith('IrregularIncome!') || r.startsWith('MonthSnapshots!')), JSON.stringify(clearsOf(a.calls)));
+    ok(G13, 'Clears nothing outside the new tabs', clearsOf(a.calls).every(r=>/^(IrregularIncome|MonthSnapshots|GoalsFunds|GoalContributions)!/.test(r)), JSON.stringify(clearsOf(a.calls)));
     check(G13, 'Local expenses untouched', St.data.Expenses.map(e=>e.id), ['e1']);
-    const ALL_TABS = [...OLD_TABS, 'IrregularIncome', 'MonthSnapshots'];
+    const ALL_TABS = [...OLD_TABS, 'IrregularIncome', 'MonthSnapshots', 'GoalsFunds', 'GoalContributions'];
     const b = await scenario(ALL_TABS, {});
     check(G13, 'All tabs already exist: no structural changes, no writes', [structOf(b.calls).length, writesOf(b.calls).length, clearsOf(b.calls).length], [0,0,0]);
     const b7 = await scenario([...OLD_TABS, 'IrregularIncome'], {});
-    check(G13, '7-tab sheet: adds only MonthSnapshots', structOf(b7.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['MonthSnapshots']);
-    check(G13, '7-tab sheet: writes only the MonthSnapshots header', writesOf(b7.calls), ['MonthSnapshots!A1']);
-    check(G13, 'MonthSnapshots header columns', b7.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data[0].values[0], ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards']);
-    ok(G13, '7-tab sheet: clears nothing outside MonthSnapshots', clearsOf(b7.calls).every(r=>r.startsWith('MonthSnapshots!')), JSON.stringify(clearsOf(b7.calls)));
+    check(G13, '7-tab sheet: adds only the tabs it lacks', structOf(b7.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['MonthSnapshots','GoalsFunds','GoalContributions']);
+    check(G13, '7-tab sheet: writes only the new headers', writesOf(b7.calls), ['MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1']);
+    const hdr = (calls, tab) => calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data.find(x=>x.range===tab+'!A1').values[0];
+    check(G13, 'MonthSnapshots header columns', hdr(b7.calls, 'MonthSnapshots'), ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards']);
+    ok(G13, '7-tab sheet: clears nothing outside the new tabs', clearsOf(b7.calls).every(r=>/^(MonthSnapshots|GoalsFunds|GoalContributions)!/.test(r)), JSON.stringify(clearsOf(b7.calls)));
+    const b8 = await scenario([...OLD_TABS, 'IrregularIncome', 'MonthSnapshots'], {});
+    check(G13, '8-tab sheet (with MonthSnapshots): adds only GoalsFunds and GoalContributions', structOf(b8.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['GoalsFunds','GoalContributions']);
+    check(G13, '8-tab sheet: writes only those two headers', writesOf(b8.calls), ['GoalsFunds!A1','GoalContributions!A1']);
+    check(G13, 'GoalsFunds header columns', hdr(b8.calls, 'GoalsFunds'), ['id','type','name','target_amount','target_date','frequency','event_amount','notes']);
+    check(G13, 'GoalContributions header columns', hdr(b8.calls, 'GoalContributions'), ['id','goal_id','date','amount','notes','paid_from']);
+    ok(G13, '8-tab sheet: clears nothing outside the two new tabs', clearsOf(b8.calls).every(r=>/^(GoalsFunds|GoalContributions)!/.test(r)), JSON.stringify(clearsOf(b8.calls)));
     const c = await scenario(ALL_TABS, { Expenses: 1 });
     check(G13, 'Offline queue unchanged: pending Expenses still pushed', writesOf(c.calls), ['Expenses!A1']);
     check(G13, 'Offline queue cleared after push', St.pending(), 0);
     const e = await scenario(OLD_TABS, { Expenses: 1 });
-    check(G13, 'Pending queue + missing tabs: pushes the queued table and the new tabs only', writesOf(e.calls).sort(), ['Expenses!A1','IrregularIncome!A1','MonthSnapshots!A1']);
+    check(G13, 'Pending queue + missing tabs: pushes the queued table and the new tabs only', writesOf(e.calls).sort(), ['Expenses!A1','GoalContributions!A1','GoalsFunds!A1','IrregularIncome!A1','MonthSnapshots!A1']);
     { // second device: sheet found in Drive (no saved ID) → the missing tab is added before the sheet is read
       const calls = [];
       win.fetch = async (url, opts={}) => {
@@ -462,7 +563,7 @@ async function run(BT, win){
       St.data = JSON.parse(JSON.stringify(fixture)); St.dirty = {}; Sy.checked = false; L.del('sheetId'); L.set('pristine', false);
       const id = await Sy.ensureSheet();
       const iAdd = calls.findIndex(c => /:batchUpdate$/.test(c.url) && !/values:/.test(c.url)), iRead = calls.findIndex(c => /values:batchGet/.test(c.url));
-      check(G13, 'Found from another device: same sheet ID, MonthSnapshots added before reading', [id, structOf(calls).map(r=>r.addSheet.properties.title), iAdd >= 0 && iAdd < iRead], ['FOUND_ID', ['MonthSnapshots'], true]);
+      check(G13, 'Found from another device: same sheet ID, missing tabs added before reading', [id, structOf(calls).map(r=>r.addSheet.properties.title), iAdd >= 0 && iAdd < iRead], ['FOUND_ID', ['MonthSnapshots','GoalsFunds','GoalContributions'], true]);
     }
   } catch (err) {
     ok(G13, 'Sync scenario ran', false, err.message);
