@@ -11,6 +11,7 @@ This repository contains **code only**. It holds no financial data, exports, bac
 - **Sign-in:** Google Identity Services with the minimal scope `https://www.googleapis.com/auth/drive.file`. The app can only see files it created itself.
 - **Storage:** On first sign-in the app creates a spreadsheet named **"Budget Tracker"** (the spreadsheet keeps this name; only the app is called Auren) with the tabs `Expenses`, `Categories`, `Budget`, `Income`, `Cards` and `ImportLog`, and remembers its ID in `localStorage`. On another device, it finds the same spreadsheet in your Drive.
 - **Irregular income:** A seventh tab, `IrregularIncome` (`id, date, source, amount, notes`), stores actual irregular payments recorded on the Income screen. It has no estimates; each record counts in the month of its date. Existing sheets get this tab added automatically on the next sync, and no other tab is changed.
+- **Foto del mes:** An eighth tab, `MonthSnapshots`, stores one row per closed month (`month, closed_at, income, income_estimates_excluded, accrued, cash_flow, unallocated, planned_savings, bank_fees, categories, income_items, cards`; the last three are JSON). **Cerrar mes** on the Dashboard is available once the month is over and asks for confirmation. The photo uses recorded income only (no estimates), is never recalculated, and shows a warning with **Volver a cerrar** if that month's data change later. **Comparar meses cerrados** (on the Budget screen) compares two photos; a month without a photo shows "sin cierre". Existing sheets get the tab added automatically on the next sync, and no other tab is changed.
 - **Sync:** The app reads the sheet when it opens and writes on every save. Offline, writes are queued on the device (`localStorage`) and synced when the connection returns. The chip at the top right shows the sync status. Tap it to sign in or retry.
 - **Access token:** It is kept only in memory and in the browser tab's `sessionStorage`, and lasts about 1 hour. When it expires, the chip shows "Sign in to sync": tap it to reconnect. Local entries are never lost.
 - **Offline shell:** `sw.js` caches the app files only. Google API requests and your data are never cached by the service worker.
@@ -72,6 +73,7 @@ Open `tests.html` (for example https://dariomr98.github.io/budget-tracker/tests.
 - MXN and es-MX formatting, and income schedules for every frequency.
 - Accrued spending, cash flow, unallocated cash, savings rate, the essential split and 3-month averages.
 - Budget colour thresholds, advice rules, sheet row mapping and CSV round trip.
+- Month close (Foto del mes): saved amounts, frozen values, change warning, comparison in pesos and percent, and "sin cierre".
 
 The page shows a pass/fail table and sets the title to `PASS n/n`. Nothing on it talks to Google.
 

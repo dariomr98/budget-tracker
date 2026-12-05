@@ -308,6 +308,85 @@ async function run(BT, win){
     St.data = keep.data; St.dirty = keep.dirty;
   }
 
+  // ---- Foto del mes (month close) and comparison
+  const G15 = 'Foto del mes';
+  const ds = JSON.parse(JSON.stringify(d));
+  ds.IrregularIncome = [ BT.normalizeRow('IrregularIncome', { id:'p1', date:'2026-11-20', source:'Paulette Comisiones', amount:1500, notes:'' }) ];
+  Object.assign(ds.Cards[0], { last4:'2002', statement_balance:3120 });
+  Object.assign(ds.Cards[1], { last4:'1001', statement_balance:9653 });
+  const cash0 = BT.cashFlowTotal(ds,'2026-11'), sum0 = BT.monthSummary(ds,'2026-11');
+  check(G15, 'Month ended: Nov is not closable on Nov 30, closable on Dec 1', [BT.monthEnded('2026-11','2026-11-30'), BT.monthEnded('2026-11','2026-12-01')], [false, true]);
+  const snapN = BT.closeMonth(ds, '2026-11', '2026-12-02T10:00:00.000Z');
+  check(G15, 'Close saves one row for the month', ds.MonthSnapshots.map(r=>r.month), ['2026-11']);
+  check(G15, 'Saved amounts: income (all sources, recorded only), accrued, cash flow, unallocated, planned savings, bank fees',
+    (({income,income_estimates_excluded,accrued,cash_flow,unallocated,planned_savings,bank_fees})=>({income,income_estimates_excluded,accrued,cash_flow,unallocated,planned_savings,bank_fees}))(snapN),
+    { income: 40000 + 6200 + 1500, income_estimates_excluded: 0, accrued: 1900, cash_flow: 1550, unallocated: 47700 - 1550 - 6620, planned_savings: 6620, bank_fees: 50 });
+  check(G15, 'Saved accrued by category', snapN.categories, { 'Supermercado':1000, 'Transporte':200, 'Comisiones Bancarias':50, 'Compras':700 });
+  check(G15, 'Saved income payments (salary ×2, Comisiones actual, irregular)', snapN.income_items.map(i=>[i.date,i.source,i.amount]), [['2026-11-15','Salary',20000],['2026-11-15','Comisiones',6200],['2026-11-20','Paulette Comisiones',1500],['2026-11-30','Salary',20000]]);
+  check(G15, 'Saved card balances at close (statement balance + purchases unpaid at month end)', snapN.cards.map(c=>[c.name,c.last4,c.statement_balance,c.unpaid]), [['Bancomer','2002',3120,700],['Amex','1001',9653,500]]);
+  const rowArr = BT.toRowArray('MonthSnapshots', snapN), snapBack = BT.rowsToObjects('MonthSnapshots', [BT.TABLES.MonthSnapshots, rowArr])[0];
+  check(G15, 'Sheet row round trip rebuilds the same photo', snapBack, snapN);
+  const snapD = BT.buildSnapshot(ds, '2026-12');
+  check(G15, 'Estimates are not real income (Dec: Comisiones has no recorded payment)', [snapD.income, snapD.income_estimates_excluded], [40000, 5000]);
+  check(G15, 'Existing calculations unchanged by closing (cash flow, summary)', [BT.cashFlowTotal(ds,'2026-11'), BT.monthSummary(ds,'2026-11')], [cash0, sum0]);
+  check(G15, 'No change since close → no warning', BT.snapshotChanges(BT.snapshotFor(ds,'2026-11'), ds), []);
+  Object.assign(ds.Cards[1], { statement_balance: 12000 });
+  check(G15, 'New card statement balance alone → no warning', BT.snapshotChanges(BT.snapshotFor(ds,'2026-11'), ds), []);
+  ds.Expenses.push(E('late', '2026-11-29','Supermercado','Debit Card',2000));
+  const kept = BT.snapshotFor(ds,'2026-11');
+  check(G15, 'Closed month does not change when its expenses change', [kept.accrued, kept.cash_flow, kept.unallocated, kept.categories.Supermercado], [1900, 1550, 39530, 1000]);
+  check(G15, 'Warning lists what changed after an expense edit', BT.snapshotChanges(kept, ds), ['Gasto devengado','Flujo de caja','Dinero no asignado','Supermercado']);
+  ds.IrregularIncome[0].amount = 1800;
+  ok(G15, 'Warning after an income edit includes Ingreso real', BT.snapshotChanges(kept, ds).includes('Ingreso real'), JSON.stringify(BT.snapshotChanges(kept, ds)));
+  BT.closeMonth(ds, '2026-11', '2026-12-05T10:00:00.000Z');
+  check(G15, 'Close again replaces the photo (still one row) and clears the warning', [ds.MonthSnapshots.length, BT.snapshotFor(ds,'2026-11').accrued, BT.snapshotFor(ds,'2026-11').income, BT.snapshotChanges(BT.snapshotFor(ds,'2026-11'), ds)], [1, 3900, 48000, []]);
+
+  const dc = JSON.parse(JSON.stringify(d));
+  BT.closeMonth(dc, '2026-10'); BT.closeMonth(dc, '2026-11');
+  const cmp = BT.compareSnapshots(dc, '2026-10', '2026-11'), rowOf = k => cmp.rows.find(r=>r.key===k);
+  check(G15, 'Compare: both months closed', [cmp.a.status, cmp.b.status], ['cerrado','cerrado']);
+  check(G15, 'Compare: income, total, cash flow, unallocated rows first', cmp.rows.slice(0,4).map(r=>r.label), ['Ingreso','Gasto total','Flujo de caja','Dinero no asignado']);
+  check(G15, 'Compare: Gasto total $800 → $1,900 = +$1,100, +137.5%', (({a,b,diff,pct})=>({a,b,diff,pct}))(rowOf('accrued')), { a:800, b:1900, diff:1100, pct:137.5 });
+  check(G15, 'Compare: Ingreso $40,000 → $46,200 = +$6,200, +15.5%', (({a,b,diff,pct})=>({a,b,diff,pct}))(rowOf('income')), { a:40000, b:46200, diff:6200, pct:15.5 });
+  check(G15, 'Compare: Restaurantes $800 → $0 = −$800, −100%', (({a,b,diff,pct})=>({a,b,diff,pct}))(rowOf('cat:Restaurantes')), { a:800, b:0, diff:-800, pct:-100 });
+  check(G15, 'Compare: from $0 the % is not defined', (({a,b,diff,pct})=>({a,b,diff,pct}))(rowOf('cat:Supermercado')), { a:0, b:1000, diff:1000, pct:null });
+  dc.Expenses.push(E('oct2', '2026-10-05','Supermercado','Debit Card',5000));
+  check(G15, 'Compare uses the photos, not recalculated data', rowOf('cat:Supermercado').a, BT.compareSnapshots(dc, '2026-10', '2026-11').rows.find(r=>r.key==='cat:Supermercado').a);
+  const nc = BT.compareSnapshots(dc, '2026-09', '2026-11');
+  check(G15, 'Month without close is "sin cierre" with no amounts or differences', [nc.a.status, nc.rows.every(r=>r.a===null && r.diff===null && r.pct===null), nc.rows.find(r=>r.key==='income').b], ['sin cierre', true, 46200]);
+  {
+    const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty, confirm: win.confirm, A: null };
+    const n0 = new Date(), cm = `${n0.getFullYear()}-${String(n0.getMonth()+1).padStart(2,'0')}`, pm = BT.addMonths(cm, -1), ppm = BT.addMonths(cm, -2);
+    const du = BT.defaultData(); du.Income = []; du.IrregularIncome = [ BT.normalizeRow('IrregularIncome', { id:'u1', date: pm+'-10', source:'Test', amount:10000 }) ];
+    du.Expenses = [ { id:'u2', date: pm+'-05', cash_date: pm+'-05', category:'Supermercado', subcategory:'', description:'x', payment_method:'Debit Card', amount:1200, essential:'Yes', card_id:'', status:'Counted', notes:'', updated_at:'' } ];
+    St.data = du; St.dirty = {}; let asked = 0; win.confirm = () => { asked++; return true; };
+    win.location.hash = '#dashboard';
+    BT.render();
+    // current month: not over yet
+    ok(G15, 'Dashboard: "Cerrar mes" is disabled while the month is not over', doc.querySelector('#closeMonth') && doc.querySelector('#closeMonth').disabled, doc.querySelector('#snapCard') && doc.querySelector('#snapCard').textContent.slice(0,120));
+    doc.querySelector('[data-mprev="dash"]').click();
+    const btn = doc.querySelector('#closeMonth');
+    ok(G15, 'Dashboard: "Cerrar mes" is enabled for last month', btn && !btn.disabled);
+    btn.click();
+    check(G15, 'Dashboard: close asks for confirmation and saves the photo', [asked, (St.data.MonthSnapshots||[]).map(r=>[r.month, r.income, r.accrued]), St.dirty.MonthSnapshots > 0], [1, [[pm, 10000, 1200]], true]);
+    ok(G15, 'Dashboard: no warning right after closing', !doc.querySelector('#snapWarn'));
+    St.data.Expenses[0].amount = 1500; BT.render();
+    const w = doc.querySelector('#snapWarn');
+    ok(G15, 'Dashboard: warning appears when the month\'s data change', w && /Los datos actuales cambiaron desde el cierre/.test(w.textContent) && doc.querySelector('#recloseMonth'), w ? w.textContent.replace(/\s+/g,' ') : 'no warning');
+    ok(G15, 'Dashboard: the photo still shows the closed amount', /Gasto devengado\s*\$1,200\.00/.test(doc.querySelector('#snapCard .snapgrid').textContent));
+    win.confirm = () => false; doc.querySelector('#recloseMonth').click();
+    ok(G15, 'Dashboard: cancelling "Volver a cerrar" keeps the old photo', St.data.MonthSnapshots[0].accrued === 1200 && doc.querySelector('#snapWarn'));
+    win.confirm = () => true; doc.querySelector('#recloseMonth').click();
+    ok(G15, 'Dashboard: "Volver a cerrar" updates the photo and clears the warning', St.data.MonthSnapshots[0].accrued === 1500 && !doc.querySelector('#snapWarn'));
+    win.location.hash = '#budget'; await new Promise(r => setTimeout(r, 30)); BT.render();
+    const selA = doc.querySelector('#cmpA');
+    selA.value = ppm; selA.dispatchEvent(new win.Event('change'));
+    const cc = doc.querySelector('#compare');
+    ok(G15, 'Comparar (Budget): an unclosed month shows "sin cierre"', cc && cc.querySelector(`[data-nosnap="${ppm}"]`) && /sin cierre/.test(cc.querySelector('[data-cmp="income"]').textContent), cc ? cc.textContent.replace(/\s+/g,' ').slice(0,200) : 'no compare section');
+    ok(G15, 'Comparar is inside Budget, no new tab in the bottom bar', doc.querySelectorAll('#nav a').length === 7);
+    St.data = keep.data; St.dirty = keep.dirty; win.confirm = keep.confirm; win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 30)); BT.render(); doc.querySelector('[data-mnext="dash"]').click();
+  }
+
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
   const G13 = 'Sync safety: new tab only';
   const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;
@@ -334,18 +413,39 @@ async function run(BT, win){
     const a = await scenario(OLD_TABS, {});
     check(G13, 'Keeps the same spreadsheet ID (no new sheet)', [a.id, L.get('sheetId', null)], ['TEST_SHEET_ID','TEST_SHEET_ID']);
     check(G13, 'Never calls "create spreadsheet"', a.calls.filter(c=>c.method==='POST' && /\/spreadsheets$/.test(c.url)).length, 0);
-    check(G13, 'Only adds the IrregularIncome tab', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome']);
-    check(G13, 'Writes only IrregularIncome (headers)', writesOf(a.calls), ['IrregularIncome!A1']);
-    check(G13, 'Header row is id, date, source, amount, notes', a.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data[0].values[0], ['id','date','source','amount','notes']);
-    ok(G13, 'Clears nothing outside IrregularIncome', clearsOf(a.calls).every(r=>r.startsWith('IrregularIncome!')), JSON.stringify(clearsOf(a.calls)));
+    check(G13, 'Only adds the missing tabs (IrregularIncome, MonthSnapshots)', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome','addSheet:MonthSnapshots']);
+    check(G13, 'Writes only the new tabs (headers)', writesOf(a.calls), ['IrregularIncome!A1','MonthSnapshots!A1']);
+    check(G13, 'Header row is id, date, source, amount, notes', a.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data.find(x=>x.range==='IrregularIncome!A1').values[0], ['id','date','source','amount','notes']);
+    ok(G13, 'Clears nothing outside the new tabs', clearsOf(a.calls).every(r=>r.startsWith('IrregularIncome!') || r.startsWith('MonthSnapshots!')), JSON.stringify(clearsOf(a.calls)));
     check(G13, 'Local expenses untouched', St.data.Expenses.map(e=>e.id), ['e1']);
-    const b = await scenario([...OLD_TABS, 'IrregularIncome'], {});
-    check(G13, 'Tab already exists: no structural changes, no writes', [structOf(b.calls).length, writesOf(b.calls).length, clearsOf(b.calls).length], [0,0,0]);
-    const c = await scenario([...OLD_TABS, 'IrregularIncome'], { Expenses: 1 });
+    const ALL_TABS = [...OLD_TABS, 'IrregularIncome', 'MonthSnapshots'];
+    const b = await scenario(ALL_TABS, {});
+    check(G13, 'All tabs already exist: no structural changes, no writes', [structOf(b.calls).length, writesOf(b.calls).length, clearsOf(b.calls).length], [0,0,0]);
+    const b7 = await scenario([...OLD_TABS, 'IrregularIncome'], {});
+    check(G13, '7-tab sheet: adds only MonthSnapshots', structOf(b7.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['MonthSnapshots']);
+    check(G13, '7-tab sheet: writes only the MonthSnapshots header', writesOf(b7.calls), ['MonthSnapshots!A1']);
+    check(G13, 'MonthSnapshots header columns', b7.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data[0].values[0], ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards']);
+    ok(G13, '7-tab sheet: clears nothing outside MonthSnapshots', clearsOf(b7.calls).every(r=>r.startsWith('MonthSnapshots!')), JSON.stringify(clearsOf(b7.calls)));
+    const c = await scenario(ALL_TABS, { Expenses: 1 });
     check(G13, 'Offline queue unchanged: pending Expenses still pushed', writesOf(c.calls), ['Expenses!A1']);
     check(G13, 'Offline queue cleared after push', St.pending(), 0);
     const e = await scenario(OLD_TABS, { Expenses: 1 });
-    check(G13, 'Pending queue + missing tab: pushes the queued table and the new tab only', writesOf(e.calls).sort(), ['Expenses!A1','IrregularIncome!A1']);
+    check(G13, 'Pending queue + missing tabs: pushes the queued table and the new tabs only', writesOf(e.calls).sort(), ['Expenses!A1','IrregularIncome!A1','MonthSnapshots!A1']);
+    { // second device: sheet found in Drive (no saved ID) → the missing tab is added before the sheet is read
+      const calls = [];
+      win.fetch = async (url, opts={}) => {
+        const u = String(url); calls.push({ url:u, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+        let body = {};
+        if (u.includes('googleapis.com/drive/v3/files')) body = { files:[{ id:'FOUND_ID', name:'Budget Tracker' }] };
+        else if (u.includes('?fields=sheets.properties.title')) body = { sheets: [...OLD_TABS, 'IrregularIncome'].map(t=>({ properties:{ title:t } })) };
+        else if (u.includes('values:batchGet')) body = { valueRanges: Object.keys(BT.TABLES).map(()=>({ values: [] })) };
+        return new Response(JSON.stringify(body), { status:200, headers:{ 'Content-Type':'application/json' } });
+      };
+      St.data = JSON.parse(JSON.stringify(fixture)); St.dirty = {}; Sy.checked = false; L.del('sheetId'); L.set('pristine', false);
+      const id = await Sy.ensureSheet();
+      const iAdd = calls.findIndex(c => /:batchUpdate$/.test(c.url) && !/values:/.test(c.url)), iRead = calls.findIndex(c => /values:batchGet/.test(c.url));
+      check(G13, 'Found from another device: same sheet ID, MonthSnapshots added before reading', [id, structOf(calls).map(r=>r.addSheet.properties.title), iAdd >= 0 && iAdd < iRead], ['FOUND_ID', ['MonthSnapshots'], true]);
+    }
   } catch (err) {
     ok(G13, 'Sync scenario ran', false, err.message);
   } finally {

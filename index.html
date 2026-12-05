@@ -197,6 +197,27 @@ dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;pos
 .cashline:last-child{border-bottom:0}
 .advice li{display:block;padding:9px 12px;margin:6px 0;border-radius:10px;border:0;font-size:.92rem;border-left:3px solid var(--line-2)}
 .advice li.warn{background:var(--warn-bg);border-left-color:var(--warn)} .advice li.bad{background:var(--bad-bg);border-left-color:var(--bad)} .advice li.good{background:var(--good-bg);border-left-color:var(--good)} .advice li.info{background:var(--surface-2)}
+/* Foto del mes + Comparar */
+.snapgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:6px 0 4px}
+@media (min-width:700px){.snapgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.snapgrid div{min-width:0}
+.snapgrid .k{font-size:.72rem;color:var(--ink-2);text-transform:uppercase;letter-spacing:.07em;font-weight:600}
+.snapgrid .v{font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+details.more{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
+details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--gold);font-weight:600;font-size:.92rem}
+.cmpsel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cmpsel label{margin:0;min-width:0}
+.cmprow{padding:10px 0;border-bottom:1px solid var(--line)}
+.cmprow:last-child{border-bottom:0}
+.cmprow .hd{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.cmprow .hd .catname,.cmprow .hd>span:first-child{min-width:0;overflow-wrap:anywhere;font-weight:600}
+.cmprow .df{white-space:nowrap;font-weight:650;font-size:.88rem;font-variant-numeric:tabular-nums;text-align:right}
+.cmpbar{display:grid;grid-template-columns:40px minmax(0,1fr) 8.2em;gap:8px;align-items:center;font-size:.82rem;color:var(--ink-2);margin-top:3px}
+.cmpbar .trk{height:8px;border-radius:4px;background:var(--surface-3);overflow:hidden}
+.cmpbar .trk i{display:block;height:100%;border-radius:4px}
+.cmpbar .trk i.a{background:var(--s1)} .cmpbar .trk i.b{background:var(--s2)} .cmpbar .trk i.n{background:var(--bad)}
+.cmpbar b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.cmphead{font-size:.72rem;color:var(--ink-2);text-transform:uppercase;letter-spacing:.08em;font-weight:600;margin:14px 0 2px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style>
 </head>
@@ -232,11 +253,13 @@ const TABLES = {
   Income:    ['id','source','type','frequency','amount','payment_days','first_payment_date','variable','active','actuals','notes'],
   Cards:     ['id','name','last4','cutoff_day','payment_day','payment_window_days','credit_limit','apr','apr_variable','statement_balance','minimum_payment','no_interest_payment','due_date','notes'],
   ImportLog: ['timestamp','action','details','rows'],
-  IrregularIncome: ['id','date','source','amount','notes'] // added later: actual irregular payments only, no estimates
+  IrregularIncome: ['id','date','source','amount','notes'], // added later: actual irregular payments only, no estimates
+  MonthSnapshots: ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards'] // added later: one frozen "Foto del mes" per closed month
 };
 const TABLE_NAMES = Object.keys(TABLES);
-const NUM_COLS = new Set(['amount','planned','cutoff_day','payment_day','payment_window_days','credit_limit','apr','statement_balance','minimum_payment','no_interest_payment','rows']);
-const JSON_COLS = new Set(['actuals']);
+const NUM_COLS = new Set(['amount','planned','cutoff_day','payment_day','payment_window_days','credit_limit','apr','statement_balance','minimum_payment','no_interest_payment','rows',
+  'income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees']);
+const JSON_COLS = new Set(['actuals','categories','income_items','cards']);
 const PAYMENT_METHODS = ['Debit Card','Cash','Bank Transfer','Credit Card'];
 const INCOME_TYPES = ['Employment','Self-Employed','Other'];
 const FREQUENCIES = ['Semi-Monthly','Monthly','Weekly','Bi-Weekly','Quarterly','Annually'];
@@ -456,6 +479,63 @@ function monthSummary(d, mk){
     bankFees: round2(bankFees(d, mk).reduce((t,e)=>t+Number(e.amount||0),0))
   };
 }
+/* ---------------- Foto del mes: frozen month close + comparison (reads the calculations above, changes none) ---------------- */
+function monthEnd(mk){ const [y,m] = mk.split('-').map(Number); return `${mk}-${pad(daysInMonth(y,m-1))}`; }
+/** A month can be closed once it is over: every day of it is before today. */
+function monthEnded(mk, today){ return mk < monthOf(today); }
+/** Builds the month's photo. Income = recorded payments only (scheduled sources with a fixed or recorded amount, plus irregular
+    records); estimates of variable sources are left out. Card balance = the statement balance stored on the card when closing,
+    plus recorded purchases made by the end of the month and paid after it. */
+function buildSnapshot(d, mk, closedAt){
+  const inc = monthIncome(d, mk), real = inc.items.filter(i => !i.estimated);
+  const income = round2(real.reduce((t,i)=>t+(Number(i.amount)||0),0));
+  const cash = cashFlowTotal(d, mk), sav = plannedSavings(d, mk), end = monthEnd(mk);
+  return {
+    month: mk, closed_at: closedAt || new Date().toISOString(),
+    income, income_estimates_excluded: round2(inc.total - income),
+    accrued: accruedTotal(d, mk), cash_flow: cash, unallocated: round2(income - cash - sav), planned_savings: sav,
+    bank_fees: round2(bankFees(d, mk).reduce((t,e)=>t+Number(e.amount||0),0)),
+    categories: accruedByCategory(d, mk),
+    income_items: real.map(i => ({ date:i.date, source:i.source, amount:round2(i.amount), irregular: !!i.irregular })),
+    cards: d.Cards.map(c => ({ id:c.id, name:c.name, last4:c.last4, statement_balance:c.statement_balance, minimum_payment:c.minimum_payment, no_interest_payment:c.no_interest_payment,
+      unpaid: round2(d.Expenses.filter(e => counted(e) && e.payment_method==='Credit Card' && e.card_id===c.id && isISO(e.date) && e.date <= end && String(e.cash_date) > end).reduce((t,e)=>t+Number(e.amount||0),0)) }))
+  };
+}
+function snapshotFor(d, mk){ return (d.MonthSnapshots||[]).find(r => r.month === mk) || null; }
+const SNAP_FIELDS = [['income','Ingreso real'],['accrued','Gasto devengado'],['cash_flow','Flujo de caja'],['unallocated','Dinero no asignado'],['planned_savings','Ahorro planeado'],['bank_fees','Comisiones bancarias']];
+/** What differs between a stored photo and the same month recalculated from today's data. Card statement balances are not
+    compared: they are updated every month, so they would always differ. Empty array = no change. */
+function snapshotChanges(stored, d){
+  const cur = buildSnapshot(d, stored.month, stored.closed_at), out = [];
+  for (const [k,label] of SNAP_FIELDS) if (round2(stored[k]) !== round2(cur[k])) out.push(label);
+  const cats = new Set([...Object.keys(stored.categories||{}), ...Object.keys(cur.categories)]);
+  for (const c of [...cats].sort((a,b)=>a.localeCompare(b,'es'))) if (round2((stored.categories||{})[c]) !== round2(cur.categories[c])) out.push(c);
+  const key = items => JSON.stringify((Array.isArray(items)?items:[]).map(i => [i.date, i.source, round2(i.amount)]).sort());
+  if (key(stored.income_items) !== key(cur.income_items) && !out.includes('Ingreso real')) out.push('Pagos de ingreso');
+  for (const c of (Array.isArray(stored.cards)?stored.cards:[])){ const n = cur.cards.find(x => x.id === c.id); if (n && round2(n.unpaid) !== round2(c.unpaid)) out.push('Compras sin pagar · ' + c.name); }
+  return out;
+}
+/** Saves (or replaces) the photo of a month in d.MonthSnapshots. Returns the stored row. */
+function closeMonth(d, mk, closedAt){
+  const row = normalizeRow('MonthSnapshots', buildSnapshot(d, mk, closedAt));
+  d.MonthSnapshots = (d.MonthSnapshots||[]).filter(r => r.month !== mk).concat([row]).sort((a,b)=>a.month.localeCompare(b.month));
+  return row;
+}
+/** Compares two months from their photos only (never recalculated). A month without a photo is "sin cierre": no amounts, no differences. */
+function compareSnapshots(d, mkA, mkB){
+  const A = snapshotFor(d, mkA), B = snapshotFor(d, mkB);
+  const row = (key, label, group, a, b) => {
+    const diff = (a===null || b===null) ? null : round2(b - a);
+    const pct = (diff===null || !a) ? null : Math.round(diff / Math.abs(a) * 1000) / 10;
+    return { key, label, group, a, b, diff, pct };
+  };
+  const val = (S, k) => S ? round2(S[k]) : null;
+  const rows = [['income','Ingreso'],['accrued','Gasto total'],['cash_flow','Flujo de caja'],['unallocated','Dinero no asignado']].map(([k,l]) => row(k, l, 'summary', val(A,k), val(B,k)));
+  const ca = A ? (A.categories||{}) : {}, cb = B ? (B.categories||{}) : {};
+  const cats = [...new Set([...Object.keys(ca), ...Object.keys(cb)])].sort((x,y) => Math.max(cb[y]||0, ca[y]||0) - Math.max(cb[x]||0, ca[x]||0) || x.localeCompare(y,'es'));
+  for (const c of cats) rows.push(row('cat:'+c, c, 'category', A ? round2(ca[c]||0) : null, B ? round2(cb[c]||0) : null));
+  return { a: { month: mkA, closed: !!A, status: A ? 'cerrado' : 'sin cierre' }, b: { month: mkB, closed: !!B, status: B ? 'cerrado' : 'sin cierre' }, rows };
+}
 function budgetStatus(planned, actual){
   if (!(planned > 0)) return actual > 0 ? 'red' : '';
   if (actual > planned) return 'red';
@@ -612,7 +692,8 @@ function defaultData(){
     ],
     Cards: [ card('card_bancomer','Bancomer',3,23,0), card('card_amex','Amex',23,12,1) ],
     ImportLog: [],
-    IrregularIncome: []
+    IrregularIncome: [],
+    MonthSnapshots: []
   };
 }
 
@@ -731,7 +812,7 @@ const Sheets = {
 };
 function mergeData(remote, local){
   const out = {};
-  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id };
+  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id, MonthSnapshots:o=>o.month };
   for (const t of TABLE_NAMES){
     const seen = new Set((remote[t]||[]).map(keyOf[t]));
     out[t] = [...(remote[t]||[]), ...(local[t]||[]).filter(o => !seen.has(keyOf[t](o)))];
@@ -755,13 +836,17 @@ const Sync = {
     chip.title = msg || ({synced:'All changes are saved to your Google Sheet', signin:'Tap to sign in with Google', offline:'Changes are queued on this device and will sync when you are back online', local:'Tap to connect your Google account', error:'Tap to retry'}[s]||'');
   },
   refreshStatus(){ if (this.status !== 'syncing') this.setStatus(!navigator.onLine ? 'offline' : !Auth.valid() ? (LS.get('connected',false)?'signin':'local') : (Store.pending() ? 'error' : 'synced'), this.msg); },
+  /** Adds only the tabs this version needs that the sheet does not have yet; existing tabs are never touched. */
+  async addMissingTabs(id){
+    const tabs = await Sheets.tabs(id);
+    const missing = TABLE_NAMES.filter(t => !tabs.includes(t));
+    if (missing.length){ await Sheets.addTabs(id, missing); missing.forEach(t => Store.dirty[t] = (Store.dirty[t]||0)+1); Store.persist(); }
+  },
   async ensureSheet(){
     let id = LS.get('sheetId', null);
     if (id && !this.checked){
       try {
-        const tabs = await Sheets.tabs(id);
-        const missing = TABLE_NAMES.filter(t => !tabs.includes(t));
-        if (missing.length){ await Sheets.addTabs(id, missing); missing.forEach(t => Store.dirty[t] = (Store.dirty[t]||0)+1); Store.persist(); }
+        await this.addMissingTabs(id);
         this.checked = true;
       } catch(e){ if (e instanceof NotFoundError){ LS.del('sheetId'); id = null; } else throw e; }
     }
@@ -769,6 +854,7 @@ const Sync = {
       const found = await Sheets.findExisting();
       if (found){
         id = found;
+        await this.addMissingTabs(id);
         if (LS.get('pristine', false)){ Store.dirty = {}; Store.persist(); }
         else { const remote = await Sheets.readAll(id); Store.data = mergeData(remote, Store.data); TABLE_NAMES.forEach(t => Store.dirty[t] = (Store.dirty[t]||0)+1); Store.persist(); }
       } else {
@@ -874,7 +960,7 @@ function renderNav(){
   $('#nav').innerHTML = SCREENS.map(([k,l]) => `<a href="#${k}"${k===r?' aria-current="page"':''}><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg><span>${l === 'Add' ? 'Add Expense' : l}</span></a>`).join('');
   if (window.innerWidth < 900) $('#nav').querySelectorAll('span').forEach(s => { if (s.textContent==='Add Expense') s.textContent='Add'; });
 }
-const UI = { month: monthOf(todayISO()), log: null, editId: null, form: null, budgetMonth: monthOf(todayISO()) };
+const UI = { month: monthOf(todayISO()), log: null, editId: null, form: null, budgetMonth: monthOf(todayISO()), cmpA: null, cmpB: null };
 function render(){
   renderNav();
   const r = route();
@@ -949,6 +1035,7 @@ function renderDashboard(){
       <div class="tile"><div class="k">Unallocated cash</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">After ${money(s.plannedSavings)} planned savings</div></div>
       <div class="tile" id="tilePlannedSavings"><div class="k">Ahorro planeado</div><div class="v">${s.plannedSavingsRate===null?'—':Math.round(s.plannedSavingsRate*100)+'%'}</div><div class="s">${money(s.plannedSavings)} planeados · Fondo, Diezmo, Otras metas y pagos extra a deuda</div></div>
     </div>
+    ${snapshotCard(d, mk, today)}
     <div class="grid two">
       <div class="card"><h3>Cash flow breakdown</h3>
         ${br.length ? br.map(g => g.type==='card'
@@ -985,6 +1072,50 @@ function renderDashboard(){
     </div>`;
   bindMonthBar('dash', v => v===undefined ? UI.month : (UI.month=v));
   const b = $('#dashSignIn'); if (b) b.onclick = () => Auth.signIn();
+  bindSnapshotCard(d, mk, today);
+}
+/* ---------------- Foto del mes (Dashboard) ---------------- */
+function snapshotCard(d, mk, today){
+  const snap = snapshotFor(d, mk), name = cap(monthName(mk));
+  if (!snap){
+    const ended = monthEnded(mk, today);
+    return `<div class="card" id="snapCard"><h3>Foto del mes</h3>
+      <p class="small" style="margin-top:0">${esc(name)} no tiene cierre. Al cerrar el mes se guarda una foto con el ingreso real, el gasto devengado por categoría, el flujo de caja, el dinero no asignado, el ahorro planeado y el saldo de cada tarjeta. La foto ya no se recalcula.</p>
+      <div class="row"><button class="btn primary" id="closeMonth"${ended?'':' disabled'}>Cerrar mes</button>${ended?'':`<span class="muted small">Disponible a partir del ${esc(fmtDate(addDays(monthEnd(mk),1)))}, cuando termine el mes.</span>`}</div></div>`;
+  }
+  const ch = snapshotChanges(snap, d), cats = Object.entries(snap.categories||{}).filter(([,v])=>v).sort((a,b)=>b[1]-a[1]);
+  const cards = Array.isArray(snap.cards) ? snap.cards : [], items = Array.isArray(snap.income_items) ? snap.income_items : [];
+  const v = x => x===''||x===undefined||x===null ? '—' : money(x);
+  return `<div class="card" id="snapCard"><div class="row"><h3 style="margin:0">Foto del mes · cerrado</h3><span class="spacer"></span><a class="btn sm" href="#budget?cmp">Comparar meses</a></div>
+    <p class="muted small" style="margin:4px 0 8px">${esc(name)} · cerrado el ${esc(new Date(snap.closed_at).toLocaleDateString('es-MX',{day:'numeric',month:'short',year:'numeric'}))}. Estos montos no se recalculan.</p>
+    ${ch.length ? `<div class="callout warn" id="snapWarn"><strong>Los datos actuales cambiaron desde el cierre</strong><div class="small">Cambió: ${esc(ch.join(', '))}</div><div class="row" style="margin-top:8px"><button class="btn sm" id="recloseMonth">Volver a cerrar</button></div></div>` : ''}
+    <div class="snapgrid">
+      <div><div class="k">Ingreso real</div><div class="v">${money(snap.income)}</div></div>
+      <div><div class="k">Gasto devengado</div><div class="v">${money(snap.accrued)}</div></div>
+      <div><div class="k">Flujo de caja</div><div class="v">${money(snap.cash_flow)}</div></div>
+      <div><div class="k">Dinero no asignado</div><div class="v ${snap.unallocated<0?'neg':''}">${money(snap.unallocated)}</div></div>
+      <div><div class="k">Ahorro planeado</div><div class="v">${money(snap.planned_savings)}</div></div>
+      <div><div class="k">Comisiones</div><div class="v">${money(snap.bank_fees)}</div></div>
+    </div>
+    ${Number(snap.income_estimates_excluded) ? `<p class="muted small">No incluye ${money(snap.income_estimates_excluded)} de ingreso estimado (sin pago registrado al cerrar).</p>` : ''}
+    <details class="more"><summary>Gasto devengado por categoría (${cats.length})</summary>
+      ${cats.length ? cats.map(([c,a])=>`<div class="cashline"><span>${catName(c)}</span><strong>${money(a)}</strong></div>`).join('') : '<p class="muted small">Sin gastos.</p>'}</details>
+    <details class="more"><summary>Ingreso registrado (${items.length})</summary>
+      ${items.length ? items.map(i=>`<div class="cashline"><span>${esc(i.source)}, ${esc(dayMonth(i.date))}${i.irregular?' <span class="badge">irregular</span>':''}</span><strong>${money(i.amount)}</strong></div>`).join('') : '<p class="muted small">Sin pagos registrados.</p>'}</details>
+    <details class="more"><summary>Tarjetas al cierre (${cards.length})</summary>
+      ${cards.map(c=>`<div class="cashline"><span>${esc(c.name)}${c.last4?' ••'+esc(c.last4):''}<br><span class="muted small">Saldo del estado de cuenta ${v(c.statement_balance)}</span></span><strong title="Compras registradas hasta fin de mes que se pagan después">${money(c.unpaid)}<br><span class="muted small" style="font-weight:400">sin pagar</span></strong></div>`).join('') || '<p class="muted small">Sin tarjetas.</p>'}</details>
+  </div>`;
+}
+function bindSnapshotCard(d, mk, today){
+  const doClose = again => {
+    if (!monthEnded(mk, today)) return;
+    const p = buildSnapshot(d, mk);
+    const msg = `${again ? '¿Volver a cerrar' : '¿Cerrar'} ${cap(monthName(mk))}?\n\n${again ? 'La foto guardada se reemplaza con los datos actuales:' : 'Se guarda esta foto del mes en la pestaña MonthSnapshots de tu hoja:'}\nIngreso real ${money(p.income)}\nGasto devengado ${money(p.accrued)}\nFlujo de caja ${money(p.cash_flow)}\nDinero no asignado ${money(p.unallocated)}\nAhorro planeado ${money(p.planned_savings)}${p.income_estimates_excluded ? `\n\nNo incluye ${money(p.income_estimates_excluded)} de ingreso estimado.` : ''}`;
+    if (!confirm(msg)) return;
+    closeMonth(d, mk); saveTables('MonthSnapshots'); render(); toast(again ? 'Foto del mes actualizada.' : 'Mes cerrado.');
+  };
+  const c = $('#closeMonth'); if (c) c.onclick = () => doClose(false);
+  const r = $('#recloseMonth'); if (r) r.onclick = () => doClose(true);
 }
 function cardDuePanel(d, today){
   if (!d.Cards.length) return '<p class="muted small">No cards yet.</p>';
@@ -1149,6 +1280,7 @@ function renderBudget(){
         </tfoot></table></div>
       <p class="muted small">3-month average uses the three previous months and excludes bank fees, transfers and credit card payments.</p>
     </div>
+    ${compareCard(d)}
     <div class="card"><div class="row"><h3 style="margin:0">Categories</h3><span class="spacer"></span><button class="btn sm primary" id="addCat">Add category</button></div>
       <ul class="list">${d.Categories.map((c,i)=>`<li>${catBadge(c.name)}<div class="main"><div class="t">${esc(c.name)}${c.active==='No'?' <span class="badge">hidden</span>':''}</div><div class="sub">${esc(KIND_LABEL[c.kind]||c.kind)}</div></div><button class="btn sm" data-cat="${i}">Edit</button></li>`).join('')}</ul>
     </div>`;
@@ -1167,8 +1299,52 @@ function renderBudget(){
     d.Budget = d.Budget.filter(b=>b.month!==mk).concat(prev.map(b=>({month:mk, category:b.category, planned:b.planned})));
     saveTables('Budget'); renderBudget(); toast('Plan copied.');
   };
+  bindCompareCard();
   $('#addCat').onclick = () => editCategory(-1);
   $('#main').querySelectorAll('[data-cat]').forEach(b => b.onclick = () => editCategory(Number(b.dataset.cat)));
+}
+/* ---------------- Comparar (inside Budget) ---------------- */
+function compareMonths(d){
+  const closed = (d.MonthSnapshots||[]).map(r=>r.month), cur = monthOf(todayISO()), recent = [];
+  for (let i=0;i<12;i++) recent.push(addMonths(cur, -i));
+  return [...new Set([...closed, ...recent])].sort().reverse();
+}
+function compareCard(d){
+  const closed = (d.MonthSnapshots||[]).map(r=>r.month).sort();
+  if (!UI.cmpB) UI.cmpB = closed.length ? closed[closed.length-1] : addMonths(monthOf(todayISO()), -1);
+  if (!UI.cmpA) UI.cmpA = closed.filter(m=>m<UI.cmpB).pop() || addMonths(UI.cmpB, -1);
+  const months = compareMonths(d), r = compareSnapshots(d, UI.cmpA, UI.cmpB);
+  const lab = m => cap(monthShort(m)) + ' ' + m.slice(0,4) + (snapshotFor(d, m) ? '' : ' · sin cierre');
+  const sel = (id, v) => `<select id="${id}">${months.map(m=>opt(m, v, lab(m))).join('')}</select>`;
+  const sa = cap(monthShort(UI.cmpA)), sb = cap(monthShort(UI.cmpB));
+  const status = x => x.closed ? '' : `<p class="callout warn small" data-nosnap="${esc(x.month)}"><strong>${esc(cap(monthName(x.month)))}: sin cierre.</strong> No se calcula: ciérralo desde el Dashboard cuando termine el mes.</p>`;
+  const groupMax = g => Math.max(1, ...r.rows.filter(x=>x.group===g).flatMap(x=>[Math.abs(x.a||0), Math.abs(x.b||0)]));
+  const mx = { summary: groupMax('summary'), category: groupMax('category') };
+  const good = x => x.key==='income' || x.key==='unallocated'; // more is better here; for spending, less is better
+  const dfHtml = x => {
+    if (x.diff===null) return '<span class="muted">sin cierre</span>';
+    const cls = x.diff===0 ? '' : ((x.diff>0) === good(x) ? 'pos' : 'neg');
+    return `<span class="${cls}">${x.diff>0?'+':x.diff<0?'−':''}${money(Math.abs(x.diff))} · ${x.pct===null?'—':(x.pct>0?'+':x.pct<0?'−':'')+Math.abs(x.pct).toFixed(1)+'%'}</span>`;
+  };
+  const bar = (m, val, g, cls) => `<div class="cmpbar"><span>${esc(m)}</span><div class="trk">${val===null?'':`<i class="${val<0?'n':cls}" style="width:${Math.round(Math.abs(val)/mx[g]*100)}%"></i>`}</div><b>${val===null?'sin cierre':money(val)}</b></div>`;
+  const rowHtml = x => `<div class="cmprow" data-cmp="${esc(x.key)}"><div class="hd">${x.group==='category'?catName(x.label):`<span>${esc(x.label)}</span>`}<span class="df">${dfHtml(x)}</span></div>${bar(sa, x.a, x.group, 'a')}${bar(sb, x.b, x.group, 'b')}</div>`;
+  const cats = r.rows.filter(x=>x.group==='category');
+  return `<div class="card" id="compare"><h3>Comparar meses cerrados</h3>
+    <p class="muted small" style="margin-top:0">Usa solo las fotos guardadas al cerrar cada mes. Diferencia = segundo mes − primer mes.</p>
+    <div class="cmpsel"><label class="f"><span>Primer mes</span>${sel('cmpA', UI.cmpA)}</label><label class="f"><span>Segundo mes</span>${sel('cmpB', UI.cmpB)}</label></div>
+    ${status(r.a)}${status(r.b)}
+    <div class="legend"><span><i style="background:var(--s1)"></i>${esc(sa)}</span><span><i style="background:var(--s2)"></i>${esc(sb)}</span></div>
+    <div class="cmphead">Resumen</div>
+    ${r.rows.filter(x=>x.group==='summary').map(rowHtml).join('')}
+    <div class="cmphead">Gasto devengado por categoría</div>
+    ${cats.length ? cats.map(rowHtml).join('') : '<p class="muted small">Sin categorías que comparar.</p>'}
+  </div>`;
+}
+function bindCompareCard(){
+  const a = $('#cmpA'), b = $('#cmpB'); if (!a) return;
+  a.onchange = () => { UI.cmpA = a.value; renderBudget(); };
+  b.onchange = () => { UI.cmpB = b.value; renderBudget(); };
+  if (/cmp/.test(location.hash)) setTimeout(() => { const c = $('#compare'); if (c) c.scrollIntoView({block:'start'}); }, 0);
 }
 function editCategory(i){
   const d = D(), c = i>=0 ? d.Categories[i] : { name:'', kind:'Expense', active:'Yes' };
@@ -1432,6 +1608,7 @@ function openForm(title, fields, values, onSave, del){
    ============================================================ */
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
+  buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded,
   money, fmtDate, dayMonth, parseMoney, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
 
