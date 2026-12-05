@@ -655,6 +655,8 @@ function setPaidFrom(d, e, goalId){
 }
 /* ---------------- Card payment simulator (pure: reads one card, writes nothing) ---------------- */
 const SIM_UNALLOCATED_NOTE = 'Pagar la tarjeta no cambia tu dinero no asignado, porque las compras ya se restan en su fecha de pago. Lo que cambia es tu saldo en el banco y el interés que te cobran.';
+const SIM_IVA_RATE = 0.16;
+const SIM_ROUNDING_NOTE = 'Estimado. El estado de cuenta real puede variar por redondeos.';
 const capturedNum = v => v !== '' && v !== null && v !== undefined && isFinite(Number(v));
 /** Due date used by the simulator: the card's captured due date if it is not before the payment date, else its next payment day. */
 function simDueDate(card, payDate){ return (isISO(card.due_date) && card.due_date >= payDate) ? card.due_date : nextCardPayment(card, payDate); }
@@ -672,14 +674,15 @@ function simulateCardPayment(card, amount, payDate){
   const meetsMinimum = minimum === null ? null : amount >= minimum;
   const meetsNoInterest = noInterest === null ? null : amount >= noInterest;
   const charges = noInterest !== null ? amount < noInterest : remaining > 0;
-  let interest = 0, interestStatus = 'sin interés';
+  let interest = 0, iva = 0, interestTotal = 0, interestStatus = 'sin interés';
   if (charges){
     if (!capturedNum(card.apr) || Number(card.apr) <= 0){ interest = null; interestStatus = 'sin tasa'; }
     else if (days === null){ interest = null; interestStatus = 'sin fecha límite'; }
-    else { interest = round2(Math.max(0, remaining) * Number(card.apr) / 100 / 365 * days); interestStatus = 'estimado'; }
+    else { interest = round2(Math.max(0, remaining) * Number(card.apr) / 100 / 365 * days); iva = round2(interest * SIM_IVA_RATE); interestTotal = round2(interest + iva); interestStatus = 'estimado'; }
+    if (interest === null){ iva = null; interestTotal = null; }
   }
   return Object.assign(out, { status: 'ok', balance, remaining, minimum, noInterest, meetsMinimum, meetsNoInterest, belowMinimum: meetsMinimum === false,
-    due, days, apr: capturedNum(card.apr) ? Number(card.apr) : null, interest, interestStatus });
+    due, days, apr: capturedNum(card.apr) ? Number(card.apr) : null, interest, iva, interestTotal, interestStatus });
 }
 function budgetStatus(planned, actual){
   if (!(planned > 0)) return actual > 0 ? 'red' : '';
@@ -1819,12 +1822,17 @@ function simResultsHtml(card, r){
   h += row('Pago para no generar intereses', r.noInterest === null ? esc(NOT_CAPTURED) : money(r.noInterest),
     r.noInterest === null ? 'No está capturado en Cards; se compara contra el saldo del estado de cuenta.' : r.meetsNoInterest ? 'Tu pago alcanza: no se generan intereses.' : `<strong class="warn-t">⚠ Te faltan ${money(r.noInterest - r.amount)} para no generar intereses.</strong>`,
     r.meetsNoInterest === false && r.meetsMinimum !== false ? 'warn' : '');
-  const iv = r.interestStatus === 'estimado' ? `${money(r.interest)} <span class="badge warn">estimado</span>` : r.interestStatus === 'sin interés' ? money(0) : esc(r.interestStatus);
-  const ih = r.interestStatus === 'estimado' ? `${money(r.remaining)} × ${r.apr}% anual ÷ 365 × ${r.days} ${r.days===1?'día':'días'} (del ${esc(fmtDate(r.payDate))} a la fecha límite ${esc(fmtDate(r.due))}). La tasa es variable; el monto real puede cambiar.`
-    : r.interestStatus === 'sin tasa' ? 'La tasa anual de esta tarjeta no está capturada en Cards, así que no se estima el interés.'
-    : r.interestStatus === 'sin fecha límite' ? 'Falta el día de pago de la tarjeta para contar los días.'
-    : 'Con este pago no se generan intereses.';
-  h += row('Interés estimado', iv, ih);
+  if (r.interestStatus === 'estimado'){
+    h += row('Interés antes de IVA', money(r.interest), `${money(r.remaining)} × ${r.apr}% anual ÷ 365 × ${r.days} ${r.days===1?'día':'días'} (del ${esc(fmtDate(r.payDate))} a la fecha límite ${esc(fmtDate(r.due))}), redondeado al centavo. La tasa es variable; el monto real puede cambiar.`);
+    h += row(`IVA (${Math.round(SIM_IVA_RATE*100)}%)`, money(r.iva), `${Math.round(SIM_IVA_RATE*100)}% de ${money(r.interest)}, redondeado al centavo.`);
+    h += row('Total estimado', `${money(r.interestTotal)} <span class="badge warn">estimado</span>`, `Interés ${money(r.interest)} + IVA ${money(r.iva)}. ${esc(SIM_ROUNDING_NOTE)}`);
+  } else {
+    const iv = r.interestStatus === 'sin interés' ? money(0) : esc(r.interestStatus);
+    const ih = r.interestStatus === 'sin tasa' ? 'La tasa anual de esta tarjeta no está capturada en Cards, así que no se estima el interés.'
+      : r.interestStatus === 'sin fecha límite' ? 'Falta el día de pago de la tarjeta para contar los días.'
+      : 'Con este pago no se generan intereses.';
+    h += row('Interés estimado', iv, ih);
+  }
   return h + fixed;
 }
 function openPaymentSimulator(cardId){

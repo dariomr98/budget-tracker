@@ -562,6 +562,15 @@ async function run(BT, win){
   const sNone = BT.simulateCardPayment(Object.assign({}, simCard, { statement_balance:'' }), 3000, '2026-12-05');
   check(G18, 'Statement balance not captured → "sin capturar", nothing calculated', [sNone.status, sNone.remaining, sNone.interest, sNone.minimum], ['sin capturar', undefined, undefined, undefined]);
   check(G18, 'Past due date on the card → next payment day is used (Amex 12th)', BT.simulateCardPayment(Object.assign({}, simCard, { due_date:'2026-11-12' }), 3000, '2026-12-13').due, '2027-01-12');
+  {
+    const ivaCard = Object.assign({}, simCard, { statement_balance:9652.95, apr:54.15, due_date:'2026-12-12' });
+    const sIva = BT.simulateCardPayment(ivaCard, 4000, '2026-12-05');
+    check(G18, 'IVA example: $9,652.95 − $4,000 at 54.15% for 7 days → interest $58.71, IVA $9.39, total $68.10', [sIva.remaining, sIva.days, sIva.interest, sIva.iva, sIva.interestTotal], [5652.95, 7, 58.71, 9.39, 68.10]);
+    const sIvaNone = BT.simulateCardPayment(simCard, 10000, '2026-12-05');
+    check(G18, 'IVA: payment that avoids interest → interest, IVA and total are 0', [sIvaNone.interest, sIvaNone.iva, sIvaNone.interestTotal], [0, 0, 0]);
+    const sIvaNoRate = BT.simulateCardPayment(Object.assign({}, simCard, { apr:'' }), 3000, '2026-12-05');
+    check(G18, 'IVA: no rate captured → no IVA either', [sIvaNoRate.interest, sIvaNoRate.iva, sIvaNoRate.interestTotal], [null, null, null]);
+  }
   check(G18, 'Unallocated cash: change is 0, with the fixed explanation', [sMid.unallocatedChange, sMid.note], [0, 'Pagar la tarjeta no cambia tu dinero no asignado, porque las compras ya se restan en su fecha de pago. Lo que cambia es tu saldo en el banco y el interés que te cobran.']);
   {
     const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty, fetch: win.fetch };
@@ -585,7 +594,7 @@ async function run(BT, win){
     setDate('2026-12-05'); setAmt('10,000');
     ok(G18, 'Panel: full payment → Saldo que quedaría $0.00, no interest', /Saldo que quedaría \$0\.00/.test(out()) && /Interés estimado \$0\.00/.test(out()) && /no se generan intereses/.test(out()), out().slice(0, 300));
     setAmt('3000');
-    ok(G18, 'Panel: between minimum and no-interest shows the warning and the estimated interest', /Te faltan \$7,000\.00 para no generar intereses/.test(out()) && /Interés estimado \$[\d,.]+ estimado/.test(out()) && /La tasa es variable; el monto real puede cambiar/.test(out()) && /÷ 365 ×/.test(out()) && !/menor al mínimo/.test(out()), out());
+    ok(G18, 'Panel: between minimum and no-interest shows the warning and the estimated interest', /Te faltan \$7,000\.00 para no generar intereses/.test(out()) && /Interés antes de IVA \$[\d,.]+/.test(out()) && /IVA \(16%\) \$[\d,.]+/.test(out()) && /Total estimado \$[\d,.]+ estimado/.test(out()) && /Estimado\. El estado de cuenta real puede variar por redondeos\./.test(out()) && /La tasa es variable; el monto real puede cambiar/.test(out()) && /÷ 365 ×/.test(out()) && !/menor al mínimo/.test(out()), out());
     setAmt('200');
     ok(G18, 'Panel: below the minimum shows a clear warning', /Tu pago es menor al mínimo por \$300\.00/.test(out()) && !!doc.querySelector('#simOut .simrow.bad'), out().slice(0, 400));
     sel.value = 'card_bancomer'; sel.dispatchEvent(new win.Event('change', { bubbles:true }));
