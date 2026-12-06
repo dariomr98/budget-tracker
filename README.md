@@ -8,7 +8,7 @@ This repository contains **code only**. It holds no financial data, exports, bac
 
 ## Navigation
 
-The bottom bar has three buttons on phone and desktop: **Inicio** (Dashboard), **Agregar** (Add Expense) and **Más**. Más opens a two-column menu: Gastos (Expenses), Presupuesto (Budget), Metas y fondos, Ingresos (Income), Tarjetas (Cards), Foto del mes (close a month and compare months), Simuladores (Pago de tarjeta and Compra grande) and Respaldo (Backup). Each of these screens has a **‹ Más** button to go back. The Dashboard shows a summary of the month's photo with a link to Foto del mes.
+The bottom bar has three buttons on phone and desktop: **Inicio** (Dashboard), **Agregar** (Add Expense) and **Más**. Más opens a two-column menu: Gastos (Expenses), Presupuesto (Budget), Metas y fondos, Ingresos (Income), Tarjetas (Cards), Foto del mes (close a month and compare months), Simuladores (Pago de tarjeta and Simulador de compras) and Respaldo (Backup). Each of these screens has a **‹ Más** button to go back. The Dashboard shows a summary of the month's photo with a link to Foto del mes.
 
 ## How it works
 
@@ -36,15 +36,15 @@ Each category has a *type* (editable on the Budget screen): Spending, Bank fee, 
 
 On Tarjetas (Cards), **Simular pago** opens a calculator for one card (it can be switched in the panel): the amount you will pay and the payment date. It shows the balance left (statement balance − payment, or "sin capturar"), whether the payment covers the minimum and the no-interest payment, and an **estimated** interest = balance left × annual rate ÷ 365 × days from the payment date to the due date ("sin tasa" if the rate is missing). Unallocated cash does not change. The simulator saves nothing: no sheet writes, no localStorage writes, no rows.
 
-### Big purchase simulator
+### Simulador de compras
 
-Simuladores has two entries: **Pago de tarjeta** (opens the card payment simulator) and **Compra grande**. Compra grande has a type selector (only **Carro** for now) with price, purchase date and payment method:
+Simuladores has two entries: **Pago de tarjeta** (opens the card payment simulator) and **Simulador de compras**. Fields: optional name, price, purchase date and payment method:
 
-- **Contado**: from the car goal (unallocated cash does not change; shows what is left in the goal) or from free money (unallocated cash drops in the purchase month).
-- **Financiamiento**: payment = financed × r ÷ (1 − (1 + r)^−n), r = annual rate ÷ 12, rounded to the cent. IVA is month by month: interest of the month = pending balance × r (rounded to the cent), IVA = 16% of it (rounded to the cent), next balance = balance − (payment − interest); the last month pays the balance left plus its interest, so it can differ by a few cents. Interest = sum of the monthly interests; IVA shown apart = sum of the monthly IVAs; total cost = down payment + all payments + IVA. The down payment leaves on the purchase date; the first payment is one month after the purchase, so the current month only changes by the down payment. Each month unallocated cash drops by the payment plus that month's IVA.
-- **Tarjeta**: paid in full → leaves on the card's payment date (same rule as Cards), no interest. With a balance left → the part paid leaves on that date and the rest uses the card payment simulator's calculation (interest by days to the next due date + IVA), leaving on the next due date.
+- **Contado**: leaves on the purchase date. From **Dinero libre**, unallocated cash drops by the price in that month. **Pagar desde Meta de carro**: unallocated cash does not change (the money was already set aside); it shows the goal's progress before and after the purchase, and warns when the price is more than the goal has.
+- **Financiamiento** (down payment, annual rate, months): payment = financed × r ÷ (1 − (1 + r)^−n), r = annual rate ÷ 12, rounded to the cent. Month by month: interest = pending balance × r (rounded), IVA = 16% of it (rounded), next balance = balance − (payment − interest); the last month pays the balance left plus its interest. The down payment leaves on the purchase date, the first payment one month later; each month unallocated cash drops by the payment plus that month's IVA.
+- **Tarjeta** (card, months): **MSI** = price ÷ months rounded to the cent, the last payment takes the cents left; or **a meses con la tasa de la tarjeta** = the same month-by-month calculation as financing with the card's rate. Each payment leaves on the card's payment date (the purchase's statement payment date, then the payment day of each following month).
 
-Each result shows price, total cost, interest and whether it fits in that month's unallocated cash. It saves nothing.
+It shows total cost, monthly payment, the unallocated-cash drop by month, whether it fits ("¿cabe?") and the four options side by side. It saves nothing and does not change Gastos.
 
 ### Credit card cash dates
 
@@ -92,7 +92,7 @@ Open `tests.html` (for example https://dariomr98.github.io/budget-tracker/tests.
 - MXN and es-MX formatting, and income schedules for every frequency.
 - Accrued spending, cash flow, unallocated cash, savings rate, the essential split and 3-month averages.
 - Budget colour thresholds, advice rules, sheet row mapping and CSV round trip.
-- Big purchase simulator: contado from goal / free money, financing ($300,000, $60,000 down, 48 months, 12% → $6,320.12 a month and $6,320.14 the last one, $63,365.78 interest, month-by-month IVA $10,138.53, $373,504.31 total; months 1–3 and 48 checked), card in full and with balance, no writes.
+- Simulador de compras: lavadora $12,000 at 6 MSI = $2,000 a month, contado from Meta de carro (no unallocated drop, goal progress goes down, warning when the goal falls short), MSI cents adjustment, carro financing ($300,000, $60,000 down, 48 months, 12% → $6,320.12 and $6,320.14 the last one, $63,365.78 interest, IVA $10,138.53, $373,504.31 total), card with the card's rate, contado, side-by-side comparison, Gastos unchanged and no writes.
 - Card payment simulator: full payment, interest by days, below-minimum warning, "sin tasa", "sin capturar", unallocated cash unchanged and no writes.
 - Navigation: three-button bar, the eight Más items in order, each section opens and returns to Más, and Budget no longer shows Metas y fondos.
 - Metas y fondos: bars from real contributions only, suggested plan across months, unallocated cash per month, "Pagado desde Fondo" and the next fund period.

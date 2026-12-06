@@ -212,7 +212,18 @@ dialog .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:8px;pos
 .snapgrid .v{font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 details.more{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
 details.more summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--gold);font-weight:600;font-size:.92rem}
-#dlgForm [data-bp][hidden],#dlgForm .f[hidden]{display:none}
+#dlgForm [data-buy][hidden],#dlgForm .f[hidden]{display:none}
+.buydrops .hd{display:flex;justify-content:space-between;gap:10px;padding:4px 0;font-variant-numeric:tabular-nums}
+.buydrops .hd strong{white-space:nowrap}
+.buycmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px}
+@media (min-width:700px){.buycmp{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.buyopt{border:1px solid var(--line);border-radius:var(--radius-sm);padding:10px;min-width:0;background:var(--surface-2)}
+.buyopt.sel{border-color:var(--gold)}
+.buyopt .t{font-weight:700;margin-bottom:6px;color:var(--gold)}
+.buyopt .kv{display:flex;flex-direction:column;margin-top:4px}
+.buyopt .kv span{font-size:.75rem;color:var(--ink-2)}
+.buyopt .kv strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere;font-size:.9rem}
+.buyopt p{margin:0;overflow-wrap:anywhere}
 .simsec{margin:14px 0 2px;font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-2)}
 .simrow{padding:10px 0;border-bottom:1px solid var(--line)}
 .simrow:last-child{border-bottom:0}
@@ -687,10 +698,9 @@ function simulateCardPayment(card, amount, payDate){
   return Object.assign(out, { status: 'ok', balance, remaining, minimum, noInterest, meetsMinimum, meetsNoInterest, belowMinimum: meetsMinimum === false,
     due, days, apr: capturedNum(card.apr) ? Number(card.apr) : null, interest, iva, interestTotal, interestStatus });
 }
-/* ---------------- Big purchase simulator (pure: reads data, writes nothing) ---------------- */
-/** Purchase types. Only "Carro" for now; casa and pagos grandes can be added here later. */
-const BIG_TYPES = [['carro','Carro']];
-const BIG_METHODS = [['contado','Contado'],['financiamiento','Financiamiento'],['tarjeta','Tarjeta']];
+/* ---------------- Simulador de compras (pure: reads data, writes nothing) ---------------- */
+const PURCHASE_METHODS = [['contado','Contado'],['financiamiento','Financiamiento'],['tarjeta','Tarjeta']];
+const PURCHASE_OPTIONS = [['contado','Contado'],['financiamiento','Financiamiento'],['msi','Tarjeta a MSI'],['tasa','Tarjeta con intereses']];
 /** Monthly payment of a loan: P × r ÷ (1 − (1 + r)^−n), r = annual rate ÷ 12, rounded to the cent (rate 0 → P ÷ n). */
 function loanPayment(principal, annualPct, months){
   const r = Number(annualPct) / 100 / 12, n = Number(months);
@@ -698,83 +708,95 @@ function loanPayment(principal, annualPct, months){
   return round2(r > 0 ? principal * r / (1 - Math.pow(1 + r, -n)) : principal / n);
 }
 /** Free money of a month as it is today (before the simulated purchase): the Dashboard's unallocated cash. */
-function bigFits(d, mk, amount){
+function purchaseFits(d, mk, amount){
   const unallocated = monthSummary(d, mk).unallocated;
   return { month: mk, amount: round2(amount), unallocated, after: round2(unallocated - amount), fits: amount <= unallocated + 1e-9 };
 }
-/** Simulates a big purchase. Input: { type, price, date, method, source ('meta'|'libre'), goal_id, down, months, apr, aprVariable,
-    card_id, payFull, payAmount }. Returns what leaves and when, the total cost, and whether it fits in that month's free money. */
-function simulateBigPurchase(d, inp){
-  const price = round2(Number(inp.price)||0), date = inp.date, mk = isISO(date) ? monthOf(date) : '';
-  const out = { type: inp.type || 'carro', method: inp.method, price, date, outflows: [], interest: 0, iva: 0, totalCost: price, status: 'ok' };
-  if (!(price > 0)) return Object.assign(out, { status: 'falta precio' });
-  if (!mk) return Object.assign(out, { status: 'falta fecha' });
-  if (inp.method === 'contado'){
-    if (inp.source === 'meta'){
-      const g = (d.GoalsFunds||[]).find(x => x.id === inp.goal_id);
-      if (!g) return Object.assign(out, { status: 'sin meta', source: 'meta' });
-      const p = goalProgress(d, g), available = round2(p.contributed - p.used);
-      out.outflows.push({ date, month: mk, amount: price, label: `Pago de contado desde ${g.name}`, fromGoal: true });
-      return Object.assign(out, { source: 'meta', goal_id: g.id, goalName: g.name, goalBefore: available, goalAfter: round2(available - price),
-        unallocatedChanges: [], fits: [{ month: mk, amount: 0, fromGoal: true, goalCovers: available >= price - 1e-9, unallocated: monthSummary(d, mk).unallocated }] });
-    }
-    out.outflows.push({ date, month: mk, amount: price, label: 'Pago de contado' });
-    return Object.assign(out, { source: 'libre', unallocatedChanges: [{ month: mk, change: -price }], fits: [bigFits(d, mk, price)] });
+/** Month by month with interest: interest of the month = balance × r (rounded to the cent), IVA = 16% of that interest (rounded to
+    the cent), next balance = balance − (payment − interest). The last month pays the whole balance left plus its interest, so its
+    payment can differ by a few cents. dateOf(k) gives the date of payment k. */
+function amortize(financed, apr, n, dateOf){
+  const payment = loanPayment(financed, apr, n), r = apr / 100 / 12, schedule = []; let bal = financed;
+  for (let k = 1; k <= n; k++){
+    const mInt = round2(bal * r), mIva = round2(mInt * SIM_IVA_RATE);
+    const mPay = k < n ? payment : round2(bal + mInt), principal = round2(mPay - mInt);
+    const dt = dateOf(k), next = k < n ? round2(bal - principal) : 0;
+    schedule.push({ n: k, date: dt, month: monthOf(dt), balance: bal, payment: mPay, interest: mInt, iva: mIva, principal, nextBalance: next, out: round2(mPay + mIva) });
+    bal = next;
   }
-  if (inp.method === 'financiamiento'){
+  return { payment, schedule };
+}
+/** Meses sin intereses: price ÷ months rounded to the cent; the last payment takes the cents left so they add up to the price. */
+function msiSchedule(price, n, dateOf){
+  const payment = round2(price / n), schedule = [];
+  for (let k = 1; k <= n; k++){
+    const p = k < n ? payment : round2(price - payment * (n - 1)), dt = dateOf(k);
+    schedule.push({ n: k, date: dt, month: monthOf(dt), payment: p, interest: 0, iva: 0, principal: p, out: p });
+  }
+  return { payment, schedule };
+}
+/** Totals, unallocated drops by month, and the "¿cabe?" checks of a plan (down payment on the purchase date + monthly schedule). */
+function purchasePlan(d, out, down, schedule){
+  const n = schedule.length, mk = monthOf(out.date);
+  const interest = round2(schedule.reduce((t, x) => t + x.interest, 0)), iva = round2(schedule.reduce((t, x) => t + x.iva, 0));
+  const paid = round2(schedule.reduce((t, x) => t + x.payment, 0));
+  const changes = []; if (down > 0) changes.push({ month: mk, change: -down });
+  for (const x of schedule){ const c = changes.find(y => y.month === x.month); if (c) c.change = round2(c.change - x.out); else changes.push({ month: x.month, change: -x.out }); }
+  const fits = []; if (down > 0) fits.push(purchaseFits(d, mk, down));
+  if (!(down > 0 && schedule[0].month === mk)) fits.push(purchaseFits(d, schedule[0].month, schedule[0].out));
+  const monthsShort = changes.filter(c => monthSummary(d, c.month).unallocated + c.change < -1e-9).length; // months of the plan where it does not fit
+  return Object.assign(out, { down, months: n, schedule, monthly: schedule[0].out, lastMonthly: schedule[n-1].out, lastPaymentAmount: schedule[n-1].payment,
+    firstPayment: schedule[0].date, lastPayment: schedule[n-1].date, interest, iva, paid, totalCost: round2(down + paid + iva), unallocatedChanges: changes, fits, monthsShort });
+}
+/** One option of the purchase simulator. option: contado | financiamiento | msi | tasa. Input: { name, price, date, down, apr, months,
+    card_id, cardMonths }. Contado leaves on the purchase date; financing pays one month after the purchase; card payments leave on the
+    card's payment dates (same rule as Cards: the purchase's statement payment date, then the payment day of each following month). */
+function simulatePurchaseOption(d, inp, option){
+  const price = round2(Number(inp.price)||0), date = inp.date;
+  const out = { option, label: (PURCHASE_OPTIONS.find(o => o[0] === option) || [,''])[1], name: String(inp.name||'').trim(), price, date, status: 'ok' };
+  if (!(price > 0)) return Object.assign(out, { status: 'falta precio' });
+  if (!isISO(date)) return Object.assign(out, { status: 'falta fecha' });
+  const mk = monthOf(date);
+  if (option === 'contado'){
+    const base = { down: 0, months: 0, schedule: [], interest: 0, iva: 0, paid: price, totalCost: price, monthly: null, payDate: date };
+    if (inp.source === 'meta'){
+      // Paid from the car goal: the money was already set aside, so unallocated cash does not change; the goal's balance goes down.
+      const g = (d.GoalsFunds||[]).find(x => x.id === inp.goal_id && x.type !== 'recurring');
+      if (!g) return Object.assign(out, base, { source: 'meta', status: 'sin meta' });
+      const p = goalProgress(d, g), goalBefore = round2(p.contributed - p.used), goalAfter = round2(goalBefore - price);
+      const covers = goalAfter >= -1e-9;
+      return Object.assign(out, base, { source: 'meta', goal_id: g.id, goalName: g.name, goalTarget: p.target, goalBefore, goalAfter, goalShort: covers ? 0 : round2(-goalAfter),
+        goalPctBefore: p.target > 0 ? goalBefore / p.target : null, goalPctAfter: p.target > 0 ? Math.max(0, goalAfter) / p.target : null,
+        unallocatedChanges: [], fits: [{ month: mk, amount: price, fromGoal: true, fits: covers, goalBefore, goalAfter }], monthsShort: 0 });
+    }
+    return Object.assign(out, base, { source: 'libre', unallocatedChanges: [{ month: mk, change: -price }], fits: [purchaseFits(d, mk, price)], monthsShort: monthSummary(d, mk).unallocated < price - 1e-9 ? 1 : 0 });
+  }
+  if (option === 'financiamiento'){
     const down = round2(Number(inp.down)||0), n = Math.round(Number(inp.months)||0), apr = Number(inp.apr);
     if (down < 0 || down >= price) return Object.assign(out, { status: 'enganche inválido' });
     if (!(n >= 1)) return Object.assign(out, { status: 'falta plazo' });
-    if (!(apr >= 0)) return Object.assign(out, { status: 'falta tasa' });
-    const financed = round2(price - down), payment = loanPayment(financed, apr, n);
-    const r = apr / 100 / 12;
-    // Month by month: interest of the month = balance × r (rounded to the cent), IVA = 16% of that interest (rounded to the cent),
-    // next balance = balance − (payment − interest). The last month pays the whole balance left plus its interest, so its payment
-    // can differ by a few cents from the others (rounding).
-    const schedule = []; let bal = financed;
-    for (let k = 1; k <= n; k++){
-      const mInt = round2(bal * r), mIva = round2(mInt * SIM_IVA_RATE);
-      const mPay = k < n ? payment : round2(bal + mInt), principal = round2(mPay - mInt);
-      const dt = addMonthsISO(date, k), next = k < n ? round2(bal - principal) : 0;
-      schedule.push({ n: k, date: dt, month: monthOf(dt), balance: bal, payment: mPay, interest: mInt, iva: mIva, principal, nextBalance: next, out: round2(mPay + mIva) });
-      bal = next;
-    }
-    const interest = round2(schedule.reduce((t, x) => t + x.interest, 0)), paid = round2(schedule.reduce((t, x) => t + x.payment, 0));
-    const iva = round2(schedule.reduce((t, x) => t + x.iva, 0)), first = schedule[0].date, last = schedule[n-1].date;
-    if (down > 0) out.outflows.push({ date, month: mk, amount: down, label: 'Enganche' });
-    out.outflows.push({ date: first, month: monthOf(first), amount: schedule[0].out, label: `Mensualidad + IVA del mes, ${n} ${n===1?'mes':'meses'} hasta ${monthOf(last)}`, repeats: n });
-    const changes = []; if (down > 0) changes.push({ month: mk, change: -down });
-    for (const x of schedule){ const c = changes.find(y => y.month === x.month); if (c) c.change = round2(c.change - x.out); else changes.push({ month: x.month, change: -x.out }); }
-    const monthly = schedule[0].out;
-    const fits = []; if (down > 0) fits.push(bigFits(d, mk, down));
-    fits.push(bigFits(d, monthOf(first), schedule[0].out));
-    const monthsShort = changes.filter(c => monthSummary(d, c.month).unallocated + c.change < -1e-9).length; // months of the plan where it does not fit
-    return Object.assign(out, { down, financed, months: n, apr, aprVariable: !!inp.aprVariable, payment, monthly, lastMonthly: schedule[n-1].out, schedule, firstPayment: first, lastPayment: last,
-      interest, iva, paid, lastPaymentAmount: schedule[n-1].payment, totalCost: round2(down + paid + iva), unallocatedChanges: changes, fits, monthsShort });
+    if (inp.apr === '' || inp.apr === null || inp.apr === undefined || !(apr >= 0)) return Object.assign(out, { status: 'falta tasa' });
+    const financed = round2(price - down), a = amortize(financed, apr, n, k => addMonthsISO(date, k));
+    return purchasePlan(d, Object.assign(out, { financed, apr, payment: a.payment }), down, a.schedule);
   }
-  if (inp.method === 'tarjeta'){
-    const card = (d.Cards||[]).find(c => c.id === inp.card_id);
-    if (!card) return Object.assign(out, { status: 'sin tarjeta' });
-    const sd = statementDates(date, card);
-    if (!sd) return Object.assign(out, { status: 'sin fechas', card_id: card.id });
-    const due = sd.pay, base = { card_id: card.id, close: sd.close, due };
-    if (inp.payFull !== false){
-      out.outflows.push({ date: due, month: monthOf(due), amount: price, label: 'Pago completo en la fecha límite' });
-      return Object.assign(out, base, { payFull: true, unallocatedChanges: [{ month: monthOf(due), change: -price }], fits: [bigFits(d, monthOf(due), price)] });
-    }
-    const pay = round2(Math.min(price, Math.max(0, Number(inp.payAmount)||0)));
-    // Same calculation as the card payment simulator: the purchase is the statement balance, paid on its due date; the balance left
-    // earns interest until the next due date (card rules), plus IVA.
-    const nextDue = nextCardPayment(card, addMonthsISO(due, 1));
-    const sim = simulateCardPayment({ id: card.id, statement_balance: price, no_interest_payment: price, minimum_payment: '', apr: card.apr, due_date: nextDue, payment_day: card.payment_day }, pay, due);
-    const rest = sim.interestStatus === 'estimado' ? round2(sim.remaining + sim.interestTotal) : null;
-    out.outflows.push({ date: due, month: monthOf(due), amount: pay, label: 'Pago en la fecha límite' });
-    const changes = [{ month: monthOf(due), change: -pay }], fits = [bigFits(d, monthOf(due), pay)];
-    if (rest !== null){ out.outflows.push({ date: nextDue, month: monthOf(nextDue), amount: rest, label: 'Saldo que quedó + interés + IVA' }); changes.push({ month: monthOf(nextDue), change: -rest }); fits.push(bigFits(d, monthOf(nextDue), rest)); }
-    return Object.assign(out, base, { payFull: false, payAmount: pay, nextDue, sim, remaining: sim.remaining, interest: sim.interest, iva: sim.iva, interestStatus: sim.interestStatus,
-      totalCost: rest === null ? null : round2(pay + rest), unallocatedChanges: changes, fits });
-  }
-  return Object.assign(out, { status: 'falta forma de pago' });
+  const card = (d.Cards||[]).find(c => c.id === inp.card_id);
+  if (!card) return Object.assign(out, { status: 'sin tarjeta' });
+  const n = Math.round(Number(inp.cardMonths)||0);
+  if (!(n >= 1)) return Object.assign(out, { status: 'falta plazo', card_id: card.id });
+  const sd = statementDates(date, card);
+  if (!sd) return Object.assign(out, { status: 'sin fechas', card_id: card.id });
+  const dateOf = k => k === 1 ? sd.pay : nextCardPayment(card, addMonths(monthOf(sd.pay), k - 1) + '-01');
+  Object.assign(out, { card_id: card.id, cardName: cardLabel(card), close: sd.close, financed: price });
+  if (option === 'msi'){ const m = msiSchedule(price, n, dateOf); return purchasePlan(d, Object.assign(out, { apr: 0, payment: m.payment }), 0, m.schedule); }
+  if (!capturedNum(card.apr) || Number(card.apr) <= 0) return Object.assign(out, { status: 'sin tasa' });
+  const a = amortize(price, Number(card.apr), n, dateOf);
+  return purchasePlan(d, Object.assign(out, { apr: Number(card.apr), payment: a.payment }), 0, a.schedule);
+}
+/** The purchase simulator: the chosen method in detail plus every option side by side (options missing data say what is missing). */
+function simulatePurchase(d, inp){
+  const options = PURCHASE_OPTIONS.map(([k]) => simulatePurchaseOption(d, inp, k));
+  const key = inp.method === 'tarjeta' ? (inp.cardMode === 'tasa' ? 'tasa' : 'msi') : (inp.method || 'contado');
+  return { selected: options.find(o => o.option === key), options };
 }
 function budgetStatus(planned, actual){
   if (!(planned > 0)) return actual > 0 ? 'red' : '';
@@ -1243,108 +1265,112 @@ function renderSims(){
     <p class="muted small" style="margin-top:0">Solo son cálculos: no guardan nada ni cambian tus datos.</p>
     <div class="moregrid" id="simsMenu">
       <button type="button" class="moreitem" data-simopen="card"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.cards}</svg><span>Pago de tarjeta</span><span class="soon">Saldo, mínimo e interés con IVA.</span></button>
-      <button type="button" class="moreitem" data-simopen="big"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.sims}</svg><span>Compra grande</span><span class="soon">Carro: contado, financiamiento o tarjeta.</span></button>
+      <button type="button" class="moreitem" data-simopen="buy"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS.sims}</svg><span>Simulador de compras</span><span class="soon">Contado, financiamiento o tarjeta, lado a lado.</span></button>
     </div>
     <p class="muted small" id="simsNote"></p>`;
   document.querySelector('[data-simopen="card"]').onclick = () => {
     if (!d.Cards.length){ $('#simsNote').textContent = 'Agrega una tarjeta en Tarjetas para simular un pago.'; return; }
     openPaymentSimulator(d.Cards[0].id);
   };
-  document.querySelector('[data-simopen="big"]').onclick = () => openBigPurchase();
+  document.querySelector('[data-simopen="buy"]').onclick = () => openPurchaseSimulator();
 }
-function bigResultsHtml(d, r){
+const PURCHASE_MSGS = { 'falta precio':'Escribe el precio.', 'falta fecha':'Elige la fecha de compra.', 'enganche inválido':'El enganche debe ser menor que el precio.',
+  'falta plazo':'Faltan los meses.', 'falta tasa':'Falta la tasa anual (0 si no cobra intereses).', 'sin tarjeta':'Agrega una tarjeta en Tarjetas.',
+  'sin fechas':'Faltan el día de corte o el día de pago de la tarjeta en Tarjetas.', 'sin tasa':'La tasa anual de esta tarjeta no está capturada en Tarjetas.',
+  'sin meta':'No hay una meta elegida. Crea tu meta de carro en Metas y fondos, o elige "Dinero libre".' };
+function purchaseResultsHtml(res){
+  const r = res.selected;
   const row = (k, v, help, cls='') => `<div class="simrow ${cls}"><div class="hd"><span>${k}</span><strong>${v}</strong></div>${help ? `<p class="muted small">${help}</p>` : ''}</div>`;
-  const msgs = { 'falta precio':'Escribe el precio para ver el resultado.', 'falta fecha':'Elige la fecha de compra.', 'enganche inválido':'El enganche debe ser menor que el precio.',
-    'falta plazo':'Escribe el plazo en meses.', 'falta tasa':'Escribe la tasa anual (0 si no cobra intereses).', 'sin tarjeta':'Agrega una tarjeta en Tarjetas.',
-    'sin meta':'No hay una meta elegida. Crea tu meta de carro en Metas y fondos, o elige "Dinero libre".',
-    'sin fechas':'Faltan el día de corte o el día de pago de la tarjeta en Tarjetas.', 'falta forma de pago':'Elige la forma de pago.' };
-  if (r.status !== 'ok') return `<p class="muted small" id="bpMsg">${esc(msgs[r.status] || r.status)}</p>`;
-  const mName = mk => esc(cap(monthName(mk)));
+  if (r.status === 'falta precio' || r.status === 'falta fecha') return `<p class="muted small" id="buyMsg">${esc(PURCHASE_MSGS[r.status])}</p>`;
+  const mName = mk => esc(cap(monthName(mk))), pct = Math.round(SIM_IVA_RATE*100);
   const fitRow = f => f.fromGoal
-    ? row('¿Cabe?', f.goalCovers ? 'Sale de la meta' : '⚠ La meta no alcanza', f.goalCovers ? `No usa dinero no asignado de ${mName(f.month)}.` : `La meta no cubre todo el precio. El dinero no asignado no cambia en este cálculo; lo que falta tendrías que ponerlo de otro lado.`, f.goalCovers ? '' : 'warn')
+    ? row(`¿Cabe en ${esc(r.goalName)}?`, f.fits ? 'Sí cabe' : '⚠ La meta no alcanza', f.fits ? `La meta tiene ${money(f.goalBefore)}; después de la compra quedarían ${money(f.goalAfter)}. No usa dinero no asignado.` : `La meta tiene ${money(f.goalBefore)} y la compra es de ${money(f.amount)}: le faltan ${money(-f.goalAfter)}. Lo que falta tendrías que ponerlo de otro lado.`, f.fits ? '' : 'bad')
     : row(`¿Cabe en ${mName(f.month)}?`, f.fits ? 'Sí cabe' : '⚠ No cabe', `Dinero no asignado de ${mName(f.month)}: ${money(f.unallocated)}. Sale ${money(f.amount)}; quedarían ${money(f.after)}.`, f.fits ? '' : 'bad');
-  let h = '<h3 class="simsec">Resumen</h3>';
-  h += row('Precio', money(r.price));
-  h += row('Costo total', r.totalCost === null ? esc(r.interestStatus) : money(r.totalCost) + (r.interest ? ' <span class="badge warn">estimado</span>' : ''));
-  if (r.method !== 'contado') h += row('Intereses', r.interest === null ? esc(r.interestStatus) : `${money(r.interest)} + IVA ${money(r.iva)}`);
-  h += r.fits.map(fitRow).join('');
-  h += '<h3 class="simsec">Detalle</h3>';
-  if (r.method === 'contado'){
-    h += row('El dinero sale', esc(fmtDate(r.date)), 'En la fecha de compra.');
-    if (r.source === 'meta'){
-      h += row(`Queda en ${esc(r.goalName)}`, money(r.goalAfter), `Tenías ${money(r.goalBefore)} aportados en la meta, menos ${money(r.price)}.`, r.goalAfter < 0 ? 'warn' : '');
-      h += row('Dinero no asignado', 'No cambia', 'El dinero ya estaba apartado en la meta.', 'note');
-    } else h += row(`Dinero no asignado de ${mName(monthOf(r.date))}`, `−${money(r.price)}`, 'Baja en el mes de la compra.', 'note');
-  } else if (r.method === 'financiamiento'){
-    h += row('Monto financiado', money(r.financed), `Precio ${money(r.price)} menos enganche ${money(r.down)}.`);
-    h += row('Mensualidad', money(r.payment), `${money(r.financed)} × r ÷ (1 − (1 + r)^−${r.months}), con r = ${r.apr}% ÷ 12, redondeada al centavo.${r.aprVariable ? ' La tasa es variable; el monto real puede cambiar.' : ''}`);
-    h += row('Total de intereses', money(r.interest), `Suma del interés de cada mes (saldo pendiente × r, redondeado al centavo). Lo pagado ${money(r.paid)} − ${money(r.financed)}.`);
-    h += row(`IVA de intereses (${Math.round(SIM_IVA_RATE*100)}%)`, money(r.iva), `Suma del IVA de cada mes: ${Math.round(SIM_IVA_RATE*100)}% del interés del mes (saldo pendiente × r), redondeado al centavo. ${esc(SIM_ROUNDING_NOTE)}`);
-    h += row('Costo total', money(r.totalCost), `Enganche ${money(r.down)} + mensualidades ${money(r.paid)}${r.months > 1 && r.lastPaymentAmount !== r.payment ? ` (${r.months - 1} de ${money(r.payment)} y la última de ${money(r.lastPaymentAmount)})` : ''} + IVA ${money(r.iva)}.`);
-    if (r.down > 0) h += row(`Enganche: sale el ${esc(fmtDate(r.date))}`, `−${money(r.down)}`, `Baja el dinero no asignado de ${mName(monthOf(r.date))}.`);
-    const s0 = r.schedule[0], sN = r.schedule[r.schedule.length-1], curNote = monthOf(r.firstPayment) > monthOf(todayISO()) && !(r.down > 0 && monthOf(r.date) === monthOf(todayISO())) ? ' El mes actual no cambia.' : '';
-    h += row('Baja mensual', r.months > 1 ? `−${money(r.monthly)} → −${money(r.lastMonthly)}` : `−${money(r.monthly)}`, `Baja del dinero no asignado cada mes: mensualidad ${money(r.payment)} + IVA del interés de ese mes. Primer mes (${esc(fmtDate(s0.date))}): ${money(r.payment)} + ${money(s0.iva)} = ${money(s0.out)}.${r.months > 1 ? ` Último mes (${esc(fmtDate(sN.date))}): ${money(sN.payment)} + ${money(sN.iva)} = ${money(sN.out)}.` : ''} Baja cada vez menos porque el saldo, y con él el interés, va bajando.${curNote}${r.monthsShort ? ` <strong class="neg">⚠ En ${r.monthsShort} ${r.monthsShort===1?'mes':'meses'} del plazo no cabe en el dinero no asignado.</strong>` : ''}`, r.monthsShort ? 'warn' : 'note');
-  } else {
-    h += row('Corte del estado de cuenta', esc(fmtDate(r.close)), 'Según el día de corte de la tarjeta.');
-    if (r.payFull){
-      h += row('El dinero sale', esc(fmtDate(r.due)), `Fecha límite de pago calculada con las reglas de la tarjeta, igual que en Tarjetas. Baja el dinero no asignado de ${mName(monthOf(r.due))}.`, 'note');
-      h += row('Intereses', money(0), 'Pagando completo en la fecha límite no se generan intereses.');
-    } else {
-      h += row(`Pagas el ${esc(fmtDate(r.due))}`, money(r.payAmount), `Baja el dinero no asignado de ${mName(monthOf(r.due))}.`);
-      h += row('Saldo que queda', money(r.remaining), `${money(r.price)} menos ${money(r.payAmount)}.`);
-      if (r.interestStatus === 'estimado'){
-        h += row('Interés antes de IVA', money(r.interest), `${money(r.remaining)} × ${r.sim.apr}% anual ÷ 365 × ${r.sim.days} ${r.sim.days===1?'día':'días'} (del ${esc(fmtDate(r.due))} a la siguiente fecha límite ${esc(fmtDate(r.nextDue))}), redondeado al centavo. Mismo cálculo que el simulador de pago de tarjeta.`);
-        h += row(`IVA (${Math.round(SIM_IVA_RATE*100)}%)`, money(r.iva), `${Math.round(SIM_IVA_RATE*100)}% de ${money(r.interest)}, redondeado al centavo.`);
-        h += row('Total estimado de interés', `${money(r.sim.interestTotal)} <span class="badge warn">estimado</span>`, `Interés ${money(r.interest)} + IVA ${money(r.iva)}. ${esc(SIM_ROUNDING_NOTE)}`);
-        h += row(`Sale el ${esc(fmtDate(r.nextDue))}`, money(r.remaining + r.sim.interestTotal), `Saldo que queda + interés + IVA, si lo pagas en la siguiente fecha límite. Baja el dinero no asignado de ${mName(monthOf(r.nextDue))}.`, 'note');
-      } else h += row('Interés', esc(r.interestStatus), r.interestStatus === 'sin tasa' ? 'La tasa anual de esta tarjeta no está capturada en Tarjetas, así que no se estima el interés.' : 'Con este pago no se generan intereses.');
+  const title = (r.name ? esc(r.name) + ' · ' : '') + esc(r.label);
+  let h = `<h3 class="simsec">${title}</h3>`;
+  if (r.status !== 'ok') h += `<p class="muted small" id="buyMsg">${esc(PURCHASE_MSGS[r.status] || r.status)}</p>`;
+  else {
+    const lastNote = r.months > 1 && r.lastPaymentAmount !== r.payment ? ` La última es de ${money(r.lastPaymentAmount)} por el ajuste de centavos.` : '';
+    h += row('Costo total', money(r.totalCost) + (r.iva ? ' <span class="badge warn">estimado</span>' : ''),
+      r.option === 'contado' ? 'Pagas el precio completo.' : `${r.down ? `Enganche ${money(r.down)} + ` : ''}mensualidades ${money(r.paid)}${r.iva ? ` + IVA ${money(r.iva)}` : ''}.`);
+    if (r.option !== 'contado'){
+      h += row('Mensualidad', `${money(r.payment)} × ${r.months}`,
+        r.option === 'msi' ? `Precio ${money(r.price)} ÷ ${r.months} meses, sin intereses.${lastNote}`
+        : `${money(r.financed)} × r ÷ (1 − (1 + r)^−${r.months}), con r = ${r.apr}% ÷ 12, redondeada al centavo.${lastNote}${r.option === 'tasa' ? ` Tasa de ${esc(r.cardName)}.` : ''}`);
+      if (r.option !== 'msi'){
+        h += row('Intereses', money(r.interest), `Suma del interés de cada mes (saldo pendiente × r, redondeado al centavo).`);
+        h += row(`IVA de intereses (${pct}%)`, money(r.iva), `Suma del IVA de cada mes: ${pct}% del interés del mes, redondeado al centavo. ${esc(SIM_ROUNDING_NOTE)}`);
+      }
     }
+    if (r.source === 'meta'){
+      const pctTxt = v => v === null ? '' : ` (${Math.round(v*100)}% de ${money(r.goalTarget)})`;
+      h += row(`Queda en ${esc(r.goalName)}`, money(r.goalAfter), `Progreso de la meta: ${money(r.goalBefore)}${pctTxt(r.goalPctBefore)} → ${money(Math.max(0, r.goalAfter))}${pctTxt(r.goalPctAfter)}. Solo es un cálculo: la meta no cambia.`, r.goalAfter < 0 ? 'warn' : '');
+    }
+    h += r.fits.map(fitRow).join('');
+    // Unallocated cash drop by month
+    h += `<h3 class="simsec">Baja del dinero no asignado por mes</h3>`;
+    if (r.source === 'meta') h += `<div class="buydrops"><div class="hd"><span>${mName(monthOf(r.date))}</span><strong>No cambia</strong></div></div>`;
+    const ch = r.unallocatedChanges, show = ch.length <= 7 ? ch : [...ch.slice(0, 3), null, ...ch.slice(-2)];
+    h += `<div class="buydrops">${show.map(c => c === null ? `<div class="muted small">… ${ch.length - 5} meses más …</div>`
+      : `<div class="hd"><span>${mName(c.month)}</span><strong>−${money(-c.change)}</strong></div>`).join('')}</div>`;
+    const when = r.option === 'contado' ? (r.source === 'meta' ? `Sale de ${esc(r.goalName)} el ${esc(fmtDate(r.date))}, fecha de compra; el dinero ya estaba apartado en la meta.` : `Sale el ${esc(fmtDate(r.date))}, fecha de compra.`)
+      : r.option === 'financiamiento' ? `${r.down ? `Enganche el ${esc(fmtDate(r.date))}; ` : ''}mensualidades del ${esc(fmtDate(r.firstPayment))} al ${esc(fmtDate(r.lastPayment))}, cada una + el IVA del interés de ese mes.`
+      : `Cada mensualidad sale en la fecha de pago de ${esc(r.cardName)} (corte ${esc(fmtDate(r.close))}): del ${esc(fmtDate(r.firstPayment))} al ${esc(fmtDate(r.lastPayment))}${r.option === 'tasa' ? ', + el IVA del interés de ese mes' : ''}.`;
+    h += `<p class="muted small">${when}${r.monthsShort ? ` <strong class="neg">⚠ En ${r.monthsShort} ${r.monthsShort===1?'mes':'meses'} no cabe en el dinero no asignado.</strong>` : ''}</p>`;
   }
+  // Side by side
+  h += `<h3 class="simsec">Comparación</h3><div class="buycmp">${res.options.map(o => `<div class="buyopt${o.option === r.option ? ' sel' : ''}" data-opt="${o.option}">
+      <div class="t">${esc(o.label)}</div>
+      ${o.status !== 'ok' ? `<p class="muted small">${esc(PURCHASE_MSGS[o.status] || o.status)}</p>` : `
+      <div class="kv"><span>Costo total</span><strong>${money(o.totalCost)}</strong></div>
+      <div class="kv"><span>Mensualidad</span><strong>${o.option === 'contado' ? '—' : `${money(o.payment)} × ${o.months}`}</strong></div>
+      <div class="kv"><span>Intereses + IVA</span><strong>${money(round2(o.interest + o.iva))}</strong></div>
+      <div class="kv"><span>Primera baja</span><strong>${o.source === 'meta' ? 'Sale de la meta' : money(o.option === 'contado' ? o.price : (o.down ? o.down : o.monthly))}</strong></div>
+      <div class="kv"><span>¿Cabe?</span><strong class="${o.fits.every(f => f.fits) ? '' : 'neg'}">${o.fits.every(f => f.fits) ? 'Sí' : '⚠ No'}</strong></div>`}
+    </div>`).join('')}</div>`;
   return h;
 }
-function openBigPurchase(){
+function openPurchaseSimulator(){
   const d = D(), dlg = $('#dlg'), form = $('#dlgForm');
   const goals = (d.GoalsFunds||[]).filter(g => g.type !== 'recurring');
   const carGoal = goals.find(g => /carro|auto|coche/i.test(g.name)) || goals[0];
-  form.innerHTML = `<h2>Compra grande</h2>
-    <p class="muted small" style="margin-top:0">Solo es un cálculo: no guarda nada, no crea gastos, aportes ni renglones y no cambia tus datos.</p>
+  form.innerHTML = `<h2>Simulador de compras</h2>
+    <p class="muted small" style="margin-top:0">Solo es un cálculo: no guarda nada, no crea gastos ni renglones y no cambia tus datos.</p>
     <div class="form-grid">
-      <label class="f"><span>Tipo</span><select id="bpType">${BIG_TYPES.map(([v,l])=>opt(v,'carro',l)).join('')}</select></label>
-      <label class="f"><span>Precio del carro</span><input id="bpPrice" inputmode="decimal" placeholder="$0.00"></label>
-      <label class="f"><span>Forma de pago</span><select id="bpMethod">${BIG_METHODS.map(([v,l])=>opt(v,'contado',l)).join('')}</select></label>
-      <label class="f"><span>Fecha de compra</span><input id="bpDate" type="date" value="${esc(todayISO())}"></label>
+      <label class="f"><span>Nombre (opcional)</span><input id="buyName" placeholder="Ej. Lavadora"></label>
+      <label class="f"><span>Precio</span><input id="buyPrice" inputmode="decimal" placeholder="$0.00"></label>
+      <label class="f"><span>Fecha de compra</span><input id="buyDate" type="date" value="${esc(todayISO())}"></label>
+      <label class="f"><span>Método de pago</span><select id="buyMethod">${PURCHASE_METHODS.map(([v,l])=>opt(v,'contado',l)).join('')}</select></label>
     </div>
-    <div class="form-grid" data-bp="contado">
-      <label class="f"><span>¿De dónde sale el dinero?</span><select id="bpSource">${opt('meta','meta','Meta de carro')}${opt('libre','meta','Dinero libre')}</select></label>
-      <label class="f" id="bpGoalWrap"><span>Meta</span><select id="bpGoal">${goals.length ? goals.map(g=>opt(g.id, carGoal && carGoal.id, g.name)).join('') : '<option value="">Sin metas</option>'}</select></label>
+    <div class="form-grid" data-buy="contado">
+      <label class="f"><span>¿De dónde sale el dinero?</span><select id="buySource">${opt('libre','libre','Dinero libre')}${opt('meta','libre','Pagar desde Meta de carro')}</select></label>
+      <label class="f" id="buyGoalWrap" hidden><span>Meta</span><select id="buyGoal">${goals.length ? goals.map(g=>opt(g.id, carGoal && carGoal.id, g.name)).join('') : '<option value="">Sin metas</option>'}</select></label>
     </div>
-    <div class="form-grid" data-bp="financiamiento" hidden>
-      <label class="f"><span>Enganche</span><input id="bpDown" inputmode="decimal" placeholder="$0.00"></label>
-      <label class="f"><span>Plazo (meses)</span><input id="bpMonths" type="number" inputmode="numeric" min="1"></label>
-      <label class="f"><span>Tasa anual (%)</span><input id="bpApr" inputmode="decimal"></label>
-      <label class="f"><span>¿La tasa es variable?</span><select id="bpAprVar">${opt('No','No')}${opt('Sí','No')}</select></label>
+    <div class="form-grid" data-buy="financiamiento" hidden>
+      <label class="f"><span>Enganche</span><input id="buyDown" inputmode="decimal" placeholder="$0.00"></label>
+      <label class="f"><span>Tasa anual (%)</span><input id="buyApr" inputmode="decimal"></label>
+      <label class="f"><span>Meses</span><input id="buyMonths" type="number" inputmode="numeric" min="1"></label>
     </div>
-    <div class="form-grid" data-bp="tarjeta" hidden>
-      <label class="f"><span>Tarjeta</span><select id="bpCard">${d.Cards.length ? d.Cards.map(c=>opt(c.id, d.Cards[0].id, cardLabel(c))).join('') : '<option value="">Sin tarjetas</option>'}</select></label>
-      <label class="f"><span>¿Cómo la pagas?</span><select id="bpPayFull">${opt('full','full','Completo en la fecha límite')}${opt('saldo','full','Quedará saldo')}</select></label>
-      <label class="f" id="bpPayWrap" hidden><span>Cuánto pagas en la fecha límite</span><input id="bpPayAmount" inputmode="decimal" placeholder="$0.00"></label>
+    <div class="form-grid" data-buy="tarjeta" hidden>
+      <label class="f"><span>Tarjeta</span><select id="buyCard">${d.Cards.length ? d.Cards.map(c=>opt(c.id, d.Cards[0].id, cardLabel(c))).join('') : '<option value="">Sin tarjetas</option>'}</select></label>
+      <label class="f"><span>Tipo</span><select id="buyCardMode">${opt('msi','msi','Meses sin intereses (MSI)')}${opt('tasa','msi','A meses con la tasa de la tarjeta')}</select></label>
+      <label class="f"><span>Meses</span><input id="buyCardMonths" type="number" inputmode="numeric" min="1"></label>
     </div>
-    <div id="bpOut" aria-live="polite"></div>
-    <div class="actions"><span class="spacer"></span><button type="button" class="btn primary" id="bpClose">Cerrar</button></div>`;
+    <div id="buyOut" aria-live="polite"></div>
+    <div class="actions"><span class="spacer"></span><button type="button" class="btn primary" id="buyClose">Cerrar</button></div>`;
   const num = id => { const v = $(id).value.trim(); return v === '' ? NaN : parseMoney(v); };
   const calc = () => {
-    const method = $('#bpMethod').value;
-    form.querySelectorAll('[data-bp]').forEach(el => { el.hidden = el.dataset.bp !== method; });
-    $('#bpGoalWrap').hidden = $('#bpSource').value !== 'meta';
-    $('#bpPayWrap').hidden = $('#bpPayFull').value !== 'saldo';
-    const r = simulateBigPurchase(d, { type: $('#bpType').value, price: num('#bpPrice'), date: $('#bpDate').value, method,
-      source: $('#bpSource').value, goal_id: $('#bpGoal').value, down: num('#bpDown') || 0, months: Number($('#bpMonths').value), apr: $('#bpApr').value.trim() === '' ? NaN : Number($('#bpApr').value),
-      aprVariable: $('#bpAprVar').value === 'Sí', card_id: $('#bpCard').value, payFull: $('#bpPayFull').value !== 'saldo', payAmount: num('#bpPayAmount') || 0 });
-    $('#bpOut').innerHTML = bigResultsHtml(d, r);
+    const method = $('#buyMethod').value;
+    form.querySelectorAll('[data-buy]').forEach(el => { el.hidden = el.dataset.buy !== method; });
+    $('#buyGoalWrap').hidden = $('#buySource').value !== 'meta';
+    const res = simulatePurchase(d, { name: $('#buyName').value, price: num('#buyPrice'), date: $('#buyDate').value, method,
+      source: $('#buySource').value, goal_id: $('#buyGoal').value, down: num('#buyDown') || 0, apr: $('#buyApr').value.trim() === '' ? '' : Number($('#buyApr').value.replace(/[%\s]/g,'')), months: Number($('#buyMonths').value),
+      card_id: $('#buyCard').value, cardMode: $('#buyCardMode').value, cardMonths: Number($('#buyCardMonths').value) });
+    $('#buyOut').innerHTML = purchaseResultsHtml(res);
   };
   form.oninput = calc; form.onchange = calc;
   form.onsubmit = ev => { ev.preventDefault(); calc(); };
-  $('#bpClose').onclick = () => dlg.close();
+  $('#buyClose').onclick = () => dlg.close();
   calc(); dlg.showModal();
 }
 function monthBar(mk, id){ return `<div class="monthbar"><button class="iconbtn" data-mprev="${id}" aria-label="Previous month">‹</button><div class="m">${esc(cap(monthName(mk)))}</div><button class="iconbtn" data-mnext="${id}" aria-label="Next month">›</button></div>`; }
@@ -2176,7 +2202,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
-  simulateCardPayment, simDueDate, simulateBigPurchase, loanPayment, BIG_TYPES, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
+  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, parseMoney, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
 
