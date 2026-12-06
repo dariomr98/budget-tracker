@@ -727,18 +727,30 @@ function simulateBigPurchase(d, inp){
     if (!(n >= 1)) return Object.assign(out, { status: 'falta plazo' });
     if (!(apr >= 0)) return Object.assign(out, { status: 'falta tasa' });
     const financed = round2(price - down), payment = loanPayment(financed, apr, n);
-    const interest = round2(payment * n - financed), iva = round2(interest * SIM_IVA_RATE);
-    // Each month the payment plus an even share of the IVA on interest leaves; the first payment is one month after the purchase.
-    const monthly = round2(payment + iva / n), first = addMonthsISO(date, 1), last = addMonthsISO(date, n);
+    const r = apr / 100 / 12;
+    // Month by month: interest of the month = balance × r (rounded to the cent), IVA = 16% of that interest (rounded to the cent),
+    // next balance = balance − (payment − interest). The last month pays the whole balance left plus its interest, so its payment
+    // can differ by a few cents from the others (rounding).
+    const schedule = []; let bal = financed;
+    for (let k = 1; k <= n; k++){
+      const mInt = round2(bal * r), mIva = round2(mInt * SIM_IVA_RATE);
+      const mPay = k < n ? payment : round2(bal + mInt), principal = round2(mPay - mInt);
+      const dt = addMonthsISO(date, k), next = k < n ? round2(bal - principal) : 0;
+      schedule.push({ n: k, date: dt, month: monthOf(dt), balance: bal, payment: mPay, interest: mInt, iva: mIva, principal, nextBalance: next, out: round2(mPay + mIva) });
+      bal = next;
+    }
+    const interest = round2(schedule.reduce((t, x) => t + x.interest, 0)), paid = round2(schedule.reduce((t, x) => t + x.payment, 0));
+    const iva = round2(schedule.reduce((t, x) => t + x.iva, 0)), first = schedule[0].date, last = schedule[n-1].date;
     if (down > 0) out.outflows.push({ date, month: mk, amount: down, label: 'Enganche' });
-    out.outflows.push({ date: first, month: monthOf(first), amount: monthly, label: `Mensualidad + IVA, ${n} ${n===1?'mes':'meses'} hasta ${monthOf(last)}`, repeats: n });
+    out.outflows.push({ date: first, month: monthOf(first), amount: schedule[0].out, label: `Mensualidad + IVA del mes, ${n} ${n===1?'mes':'meses'} hasta ${monthOf(last)}`, repeats: n });
     const changes = []; if (down > 0) changes.push({ month: mk, change: -down });
-    for (let i = 1; i <= n; i++){ const m = addMonths(mk, i), c = changes.find(x => x.month === m); if (c) c.change = round2(c.change - monthly); else changes.push({ month: m, change: -monthly }); }
+    for (const x of schedule){ const c = changes.find(y => y.month === x.month); if (c) c.change = round2(c.change - x.out); else changes.push({ month: x.month, change: -x.out }); }
+    const monthly = schedule[0].out;
     const fits = []; if (down > 0) fits.push(bigFits(d, mk, down));
-    fits.push(bigFits(d, monthOf(first), monthly));
+    fits.push(bigFits(d, monthOf(first), schedule[0].out));
     const monthsShort = changes.filter(c => monthSummary(d, c.month).unallocated + c.change < -1e-9).length; // months of the plan where it does not fit
-    return Object.assign(out, { down, financed, months: n, apr, aprVariable: !!inp.aprVariable, payment, monthly, firstPayment: first, lastPayment: last,
-      interest, iva, totalCost: round2(down + payment * n + iva), unallocatedChanges: changes, fits, monthsShort });
+    return Object.assign(out, { down, financed, months: n, apr, aprVariable: !!inp.aprVariable, payment, monthly, lastMonthly: schedule[n-1].out, schedule, firstPayment: first, lastPayment: last,
+      interest, iva, paid, lastPaymentAmount: schedule[n-1].payment, totalCost: round2(down + paid + iva), unallocatedChanges: changes, fits, monthsShort });
   }
   if (inp.method === 'tarjeta'){
     const card = (d.Cards||[]).find(c => c.id === inp.card_id);
@@ -1266,11 +1278,12 @@ function bigResultsHtml(d, r){
   } else if (r.method === 'financiamiento'){
     h += row('Monto financiado', money(r.financed), `Precio ${money(r.price)} menos enganche ${money(r.down)}.`);
     h += row('Mensualidad', money(r.payment), `${money(r.financed)} × r ÷ (1 − (1 + r)^−${r.months}), con r = ${r.apr}% ÷ 12, redondeada al centavo.${r.aprVariable ? ' La tasa es variable; el monto real puede cambiar.' : ''}`);
-    h += row('Total de intereses', money(r.interest), `${money(r.payment)} × ${r.months} − ${money(r.financed)}.`);
-    h += row(`IVA de intereses (${Math.round(SIM_IVA_RATE*100)}%)`, money(r.iva), `${Math.round(SIM_IVA_RATE*100)}% de ${money(r.interest)}, redondeado al centavo. ${esc(SIM_ROUNDING_NOTE)}`);
-    h += row('Costo total', money(r.totalCost), `Enganche ${money(r.down)} + ${money(r.payment)} × ${r.months} + IVA ${money(r.iva)}.`);
+    h += row('Total de intereses', money(r.interest), `Suma del interés de cada mes (saldo pendiente × r, redondeado al centavo). Lo pagado ${money(r.paid)} − ${money(r.financed)}.`);
+    h += row(`IVA de intereses (${Math.round(SIM_IVA_RATE*100)}%)`, money(r.iva), `Suma del IVA de cada mes: ${Math.round(SIM_IVA_RATE*100)}% del interés del mes (saldo pendiente × r), redondeado al centavo. ${esc(SIM_ROUNDING_NOTE)}`);
+    h += row('Costo total', money(r.totalCost), `Enganche ${money(r.down)} + mensualidades ${money(r.paid)}${r.months > 1 && r.lastPaymentAmount !== r.payment ? ` (${r.months - 1} de ${money(r.payment)} y la última de ${money(r.lastPaymentAmount)})` : ''} + IVA ${money(r.iva)}.`);
     if (r.down > 0) h += row(`Enganche: sale el ${esc(fmtDate(r.date))}`, `−${money(r.down)}`, `Baja el dinero no asignado de ${mName(monthOf(r.date))}.`);
-    h += row('Baja cada mes el dinero no asignado', `−${money(r.monthly)}`, `Mensualidad ${money(r.payment)} + IVA de intereses repartido en ${r.months} meses. Del ${esc(fmtDate(r.firstPayment))} (${mName(monthOf(r.firstPayment))}) al ${esc(fmtDate(r.lastPayment))} (${mName(monthOf(r.lastPayment))}).${monthOf(r.firstPayment) > monthOf(todayISO()) && !(r.down > 0 && monthOf(r.date) === monthOf(todayISO())) ? ' El mes actual no cambia.' : ''}${r.monthsShort ? ` <strong class="neg">⚠ En ${r.monthsShort} ${r.monthsShort===1?'mes':'meses'} del plazo no cabe en el dinero no asignado.</strong>` : ''}`, r.monthsShort ? 'warn' : 'note');
+    const s0 = r.schedule[0], sN = r.schedule[r.schedule.length-1], curNote = monthOf(r.firstPayment) > monthOf(todayISO()) && !(r.down > 0 && monthOf(r.date) === monthOf(todayISO())) ? ' El mes actual no cambia.' : '';
+    h += row('Baja mensual', r.months > 1 ? `−${money(r.monthly)} → −${money(r.lastMonthly)}` : `−${money(r.monthly)}`, `Baja del dinero no asignado cada mes: mensualidad ${money(r.payment)} + IVA del interés de ese mes. Primer mes (${esc(fmtDate(s0.date))}): ${money(r.payment)} + ${money(s0.iva)} = ${money(s0.out)}.${r.months > 1 ? ` Último mes (${esc(fmtDate(sN.date))}): ${money(sN.payment)} + ${money(sN.iva)} = ${money(sN.out)}.` : ''} Baja cada vez menos porque el saldo, y con él el interés, va bajando.${curNote}${r.monthsShort ? ` <strong class="neg">⚠ En ${r.monthsShort} ${r.monthsShort===1?'mes':'meses'} del plazo no cabe en el dinero no asignado.</strong>` : ''}`, r.monthsShort ? 'warn' : 'note');
   } else {
     h += row('Corte del estado de cuenta', esc(fmtDate(r.close)), 'Según el día de corte de la tarjeta.');
     if (r.payFull){

@@ -636,13 +636,26 @@ async function run(BT, win){
     // Financiamiento: $300,000, $60,000 down, 48 months, 12% → hand calculation
     check(G19, 'Loan payment: $240,000 × 0.01 ÷ (1 − 1.01^−48) = $6,320.12', BT.loanPayment(240000, 12, 48), 6320.12);
     const fn = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'financiamiento', down:60000, months:48, apr:12 });
-    check(G19, 'Financing: financed $240,000, payment $6,320.12, interest $6,320.12 × 48 − $240,000 = $63,365.76',
-      [fn.financed, fn.payment, fn.interest], [240000, 6320.12, 63365.76]);
-    check(G19, 'Financing: IVA 16% of interest = $10,138.52, shown apart; total cost $60,000 + $303,365.76 + $10,138.52 = $373,504.28',
-      [fn.iva, fn.totalCost], [10138.52, 373504.28]);
-    check(G19, 'Financing: unallocated cash drops $60,000 in December (down payment), then $6,531.34 a month Jan 2027 – Dec 2030',
-      [fn.unallocatedChanges.length, fn.unallocatedChanges[0], fn.unallocatedChanges[1], fn.unallocatedChanges[48], fn.monthly, fn.firstPayment, fn.lastPayment],
-      [49, { month:'2026-12', change:-60000 }, { month:'2027-01', change:-6531.34 }, { month:'2030-12', change:-6531.34 }, 6531.34, '2027-01-05', '2030-12-05']);
+    check(G19, 'Financing: financed $240,000, payment $6,320.12; interest = sum of the 48 monthly interests = $63,365.78',
+      [fn.financed, fn.payment, fn.interest], [240000, 6320.12, 63365.78]);
+    const row = x => [x.n, x.date, x.balance, x.payment, x.interest, x.iva, x.principal, x.nextBalance, x.out];
+    check(G19, 'Financing month by month: months 1–3 (balance, interest = balance × 1%, IVA 16%, principal, next balance, payment + IVA)',
+      fn.schedule.slice(0, 3).map(row),
+      [[1, '2027-01-05', 240000, 6320.12, 2400, 384, 3920.12, 236079.88, 6704.12],
+       [2, '2027-02-05', 236079.88, 6320.12, 2360.80, 377.73, 3959.32, 232120.56, 6697.85],
+       [3, '2027-03-05', 232120.56, 6320.12, 2321.21, 371.39, 3998.91, 228121.65, 6691.51]]);
+    check(G19, 'Financing month by month: last month (48) charges $6,257.56 × 1% = $62.58 and its payment rises to $6,320.14, closing at $0',
+      row(fn.schedule[47]), [48, '2030-12-05', 6257.56, 6320.14, 62.58, 10.01, 6257.56, 0, 6330.15]);
+    check(G19, 'Financing: months 1–47 pay $6,320.12, month 48 pays $6,320.14; payments add up to $303,365.78',
+      [fn.schedule.slice(0, 47).every(x => x.payment === 6320.12), fn.lastPaymentAmount, fn.paid], [true, 6320.14, 303365.78]);
+    check(G19, 'Financing month by month: every IVA is 16% of that month\'s interest rounded to the cent; interests add up to $63,365.78',
+      [fn.schedule.every(x => x.iva === r2(x.interest * 0.16)), r2(fn.schedule.reduce((t,x)=>t+x.interest,0)), fn.schedule.length], [true, 63365.78, 48]);
+    check(G19, 'Financing: IVA = sum of the 48 monthly IVAs = $10,138.53, shown apart; total cost $60,000 + $303,365.78 + $10,138.53 = $373,504.31',
+      [fn.iva, r2(fn.schedule.reduce((t,x)=>t+x.iva,0)), fn.totalCost], [10138.53, 10138.53, 373504.31]);
+    check(G19, 'Financing: unallocated cash drops $60,000 in December (down payment), then payment + that month\'s IVA: $6,704.12 in Jan 2027 … $6,330.15 in Dec 2030',
+      [fn.unallocatedChanges.length, fn.unallocatedChanges[0], fn.unallocatedChanges[1], fn.unallocatedChanges[2], fn.unallocatedChanges[48], fn.monthly, fn.lastMonthly, fn.firstPayment, fn.lastPayment],
+      [49, { month:'2026-12', change:-60000 }, { month:'2027-01', change:-6704.12 }, { month:'2027-02', change:-6697.85 }, { month:'2030-12', change:-6330.15 }, 6704.12, 6330.15, '2027-01-05', '2030-12-05']);
+    check(G19, 'Financing: the unallocated drops add up to down payment + total cost of the loan', r2(-fn.unallocatedChanges.reduce((t,c)=>t+c.change,0)), fn.totalCost);
     const fn0 = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'financiamiento', down:0, months:48, apr:12 });
     check(G19, 'Financing without down payment: current month (Dec) does not change; first drop is January', [fn0.unallocatedChanges.some(c => c.month === '2026-12'), fn0.unallocatedChanges[0].month], [false, '2027-01']);
     const fz = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'financiamiento', down:60000, months:48, apr:0 });
@@ -684,7 +697,7 @@ async function run(BT, win){
     set('#bpSource', 'libre');
     ok(G19, 'Panel: contado from free money → drops in December', /Dinero no asignado de Diciembre de 2026 −\$300,000\.00/.test(out()), out());
     set('#bpMethod', 'financiamiento'); set('#bpDown', '60,000'); set('#bpMonths', '48'); set('#bpApr', '12');
-    ok(G19, 'Panel: financing shows payment, interest, IVA apart and total cost', /Mensualidad \$6,320\.12/.test(out()) && /Total de intereses \$63,365\.76/.test(out()) && /IVA de intereses \(16%\) \$10,138\.52/.test(out()) && /Costo total \$373,504\.28/.test(out()) && /Baja cada mes el dinero no asignado −\$6,531\.34/.test(out()), out());
+    ok(G19, 'Panel: financing shows payment, interest, IVA apart and total cost', /Mensualidad \$6,320\.12/.test(out()) && /IVA de intereses \(16%\) \$10,138\.53/.test(out()) && /Total de intereses \$63,365\.78/.test(out()) && /Costo total \$373,504\.31/.test(out()) && /la última de \$6,320\.14/.test(out()) && /Baja mensual −\$6,704\.12 → −\$6,330\.15 Baja del dinero no asignado cada mes/.test(out()), out());
     ok(G19, 'Panel: financing hides the contado and card fields', doc.querySelector('[data-bp="contado"]').hidden && doc.querySelector('[data-bp="tarjeta"]').hidden && !doc.querySelector('[data-bp="financiamiento"]').hidden);
     set('#bpMethod', 'tarjeta'); set('#bpCard', 'card_amex');
     ok(G19, 'Panel: card paid in full → money leaves on 12 ene 2027, no interest', /El dinero sale 12 ene 2027/.test(out()) && /Intereses \$0\.00/.test(out()), out());

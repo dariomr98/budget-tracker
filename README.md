@@ -41,7 +41,7 @@ On Tarjetas (Cards), **Simular pago** opens a calculator for one card (it can be
 Simuladores has two entries: **Pago de tarjeta** (opens the card payment simulator) and **Compra grande**. Compra grande has a type selector (only **Carro** for now) with price, purchase date and payment method:
 
 - **Contado**: from the car goal (unallocated cash does not change; shows what is left in the goal) or from free money (unallocated cash drops in the purchase month).
-- **Financiamiento**: payment = financed × r ÷ (1 − (1 + r)^−n), r = annual rate ÷ 12, rounded to the cent; interest = payment × n − financed; IVA 16% on interest shown apart; total cost = down payment + payment × n + IVA. The down payment leaves on the purchase date; the first payment is one month after the purchase, so the current month only changes by the down payment. Each month unallocated cash drops by the payment plus the IVA spread evenly over the term.
+- **Financiamiento**: payment = financed × r ÷ (1 − (1 + r)^−n), r = annual rate ÷ 12, rounded to the cent. IVA is month by month: interest of the month = pending balance × r (rounded to the cent), IVA = 16% of it (rounded to the cent), next balance = balance − (payment − interest); the last month pays the balance left plus its interest, so it can differ by a few cents. Interest = sum of the monthly interests; IVA shown apart = sum of the monthly IVAs; total cost = down payment + all payments + IVA. The down payment leaves on the purchase date; the first payment is one month after the purchase, so the current month only changes by the down payment. Each month unallocated cash drops by the payment plus that month's IVA.
 - **Tarjeta**: paid in full → leaves on the card's payment date (same rule as Cards), no interest. With a balance left → the part paid leaves on that date and the rest uses the card payment simulator's calculation (interest by days to the next due date + IVA), leaving on the next due date.
 
 Each result shows price, total cost, interest and whether it fits in that month's unallocated cash. It saves nothing.
@@ -92,7 +92,7 @@ Open `tests.html` (for example https://dariomr98.github.io/budget-tracker/tests.
 - MXN and es-MX formatting, and income schedules for every frequency.
 - Accrued spending, cash flow, unallocated cash, savings rate, the essential split and 3-month averages.
 - Budget colour thresholds, advice rules, sheet row mapping and CSV round trip.
-- Big purchase simulator: contado from goal / free money, financing ($300,000, $60,000 down, 48 months, 12% → $6,320.12 a month, $63,365.76 interest, $10,138.52 IVA, $373,504.28 total), card in full and with balance, no writes.
+- Big purchase simulator: contado from goal / free money, financing ($300,000, $60,000 down, 48 months, 12% → $6,320.12 a month and $6,320.14 the last one, $63,365.78 interest, month-by-month IVA $10,138.53, $373,504.31 total; months 1–3 and 48 checked), card in full and with balance, no writes.
 - Card payment simulator: full payment, interest by days, below-minimum warning, "sin tasa", "sin capturar", unallocated cash unchanged and no writes.
 - Navigation: three-button bar, the eight Más items in order, each section opens and returns to Más, and Budget no longer shows Metas y fondos.
 - Metas y fondos: bars from real contributions only, suggested plan across months, unallocated cash per month, "Pagado desde Fondo" and the next fund period.
