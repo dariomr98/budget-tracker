@@ -307,7 +307,8 @@ const TABLES = {
   IrregularIncome: ['id','date','source','amount','notes'], // added later: actual irregular payments only, no estimates
   MonthSnapshots: ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards'], // added later: one frozen "Foto del mes" per closed month
   GoalsFunds: ['id','type','name','target_amount','target_date','frequency','event_amount','notes'], // added later: goals (type goal) and recurring funds (type recurring)
-  GoalContributions: ['id','goal_id','date','amount','notes','paid_from'] // added later: real contributions (paid_from "no") and expenses paid from a goal/fund (paid_from "sí", id = "pf_" + expense id)
+  GoalContributions: ['id','goal_id','date','amount','notes','paid_from'], // added later: real contributions (paid_from "no") and expenses paid from a goal/fund (paid_from "sí", id = "pf_" + expense id)
+  CardPayments: ['id','card_id','date','amount','statement_close','statement_balance','notes'] // added later: payments made to a card before its due date (not spending; they move the cash date of the purchases they cover)
 };
 const TABLE_NAMES = Object.keys(TABLES);
 const NUM_COLS = new Set(['amount','planned','cutoff_day','payment_day','payment_window_days','credit_limit','apr','statement_balance','minimum_payment','no_interest_payment','rows',
@@ -512,7 +513,7 @@ const I18N = {
     "card.apr": "Tasa anual",
     "card.aprLabel": "Tasa anual (%)",
     "card.aprVariable": "La tasa es variable",
-    "card.cantDelete": "Las tarjetas con gastos no se pueden borrar",
+    "card.cantDelete": "Las tarjetas con gastos o pagos no se pueden borrar",
     "card.cutoff": "Día de corte",
     "card.cutoffLabel": "Día de corte (1–31)",
     "card.dueDate": "Fecha límite",
@@ -586,6 +587,34 @@ const I18N = {
     "common.save": "Guardar",
     "common.saved": "Guardado.",
     "common.total": "Total",
+    "cp.amount": "Monto del pago",
+    "cp.confirmDel": "¿Borrar el pago de {x} del {date}? Las compras que cubría vuelven a su fecha de pago.",
+    "cp.credit": "Saldo a favor",
+    "cp.creditHelp": "El pago es mayor que lo que debes. El excedente queda como saldo a favor y no cuenta como gasto.",
+    "cp.delAria": "Borrar pago",
+    "cp.deleted": "Pago borrado.",
+    "cp.inclPrior": "(incluye {x} no registrado en la app)",
+    "cp.intro": "Un pago antes de la fecha límite. No es gasto: no aparece en Gastos. Se aplica a lo que debes, de lo más antiguo a lo más reciente.",
+    "cp.list": "Pagos registrados ({n})",
+    "cp.listNote": "Los pagos no son gasto. Las compras que cubren salen de tu cuenta en la fecha del pago.",
+    "cp.notSpending": "No es gasto. En flujo de caja, lo que cubre sale el {date} en vez de su fecha de pago.",
+    "cp.owed": "Compras registradas sin pagar a esa fecha: {x}.",
+    "cp.paidOn": "pagada el {date}",
+    "cp.partPaid": "{x} pagado el {date}",
+    "cp.priorHelp": "Incluye {x} del estado de cuenta que no está registrado en la app; sale de tu cuenta en la fecha del pago.",
+    "cp.register": "Registrar pago",
+    "cp.rowAfter": "A compras después del corte",
+    "cp.rowPurchases": "Compras cubiertas",
+    "cp.rowStatement": "Al estado de cuenta",
+    "cp.saved": "Pago registrado: {x} · {card}.",
+    "cp.savedCredit": "Saldo a favor: {x}.",
+    "cp.splitHelp.one": "{n} se cubre en parte: la parte pagada sale en la fecha del pago y el resto conserva su fecha.",
+    "cp.splitHelp.other": "{n} se cubren en parte: la parte pagada sale en la fecha del pago y el resto conserva su fecha.",
+    "cp.stCaptured": "Estado de cuenta capturado (corte {close}): {x}.",
+    "cp.stNone": "No hay estado de cuenta capturado para el corte {close}: el pago se aplica solo a compras registradas.",
+    "cp.toAfter": "después del corte {x}",
+    "cp.toCredit": "saldo a favor {x}",
+    "cp.toStatement": "Estado de cuenta {x}",
     "csv.noRows": "No se encontraron renglones en el archivo.",
     "csv.notBackup": "No es un respaldo de Auren: la primera columna debe ser \"table\".",
     "dash.accrued": "Gasto devengado",
@@ -1100,7 +1129,7 @@ const I18N = {
     "card.apr": "APR",
     "card.aprLabel": "APR (%)",
     "card.aprVariable": "APR is variable",
-    "card.cantDelete": "Cards with expenses cannot be deleted",
+    "card.cantDelete": "Cards with expenses or payments cannot be deleted",
     "card.cutoff": "Statement cutoff day",
     "card.cutoffLabel": "Statement cutoff day (1–31)",
     "card.dueDate": "Due date",
@@ -1174,6 +1203,34 @@ const I18N = {
     "common.save": "Save",
     "common.saved": "Saved.",
     "common.total": "Total",
+    "cp.amount": "Payment amount",
+    "cp.confirmDel": "Delete the {x} payment of {date}? The purchases it covered go back to their due date.",
+    "cp.credit": "Credit balance",
+    "cp.creditHelp": "The payment is more than you owe. The extra stays as a credit balance and does not count as spending.",
+    "cp.delAria": "Delete payment",
+    "cp.deleted": "Payment deleted.",
+    "cp.inclPrior": "(includes {x} not recorded in the app)",
+    "cp.intro": "A payment before the due date. It is not spending: it does not appear in Expenses. It is applied to what you owe, oldest first.",
+    "cp.list": "Recorded payments ({n})",
+    "cp.listNote": "Payments are not spending. The purchases they cover leave your account on the payment date.",
+    "cp.notSpending": "Not spending. In cash flow, what it covers leaves on {date} instead of its due date.",
+    "cp.owed": "Recorded purchases unpaid on that date: {x}.",
+    "cp.paidOn": "paid on {date}",
+    "cp.partPaid": "{x} paid on {date}",
+    "cp.priorHelp": "Includes {x} of the statement that is not recorded in the app; it leaves your account on the payment date.",
+    "cp.register": "Record payment",
+    "cp.rowAfter": "To purchases after the cutoff",
+    "cp.rowPurchases": "Purchases covered",
+    "cp.rowStatement": "To the statement",
+    "cp.saved": "Payment recorded: {x} · {card}.",
+    "cp.savedCredit": "Credit balance: {x}.",
+    "cp.splitHelp.one": "{n} is covered in part: the paid part leaves on the payment date and the rest keeps its date.",
+    "cp.splitHelp.other": "{n} are covered in part: the paid part leaves on the payment date and the rest keeps its date.",
+    "cp.stCaptured": "Captured statement (cutoff {close}): {x}.",
+    "cp.stNone": "No statement captured for the {close} cutoff: the payment applies to recorded purchases only.",
+    "cp.toAfter": "after the cutoff {x}",
+    "cp.toCredit": "credit balance {x}",
+    "cp.toStatement": "Statement {x}",
     "csv.noRows": "No rows found in the file.",
     "csv.notBackup": "Not an Auren backup: the first column must be \"table\".",
     "dash.accrued": "Accrued spending",
@@ -1674,9 +1731,104 @@ function bankFees(d, mk){
   const km = kindMap(d.Categories);
   return d.Expenses.filter(e => counted(e) && monthOf(e.date)===mk && km[e.category]==='BankFee');
 }
+/* ---------------- Pago adelantado (CardPayments) ----------------
+   A payment to a card is not spending. It is applied, oldest first, to what the card owes on the payment date:
+   1) the part of the captured statement balance that is not recorded in the app (purchases from before the app; it counts as cash
+      out on the payment date, never as accrued spending), then 2) recorded purchases (Credit Card, Counted) made on or before the
+      payment date and not yet due, by purchase date. A purchase fully covered moves its cash date to the payment date; a purchase
+      covered in part is split: the paid part on the payment date, the rest keeps its original cash date. What is left of the payment
+      is "saldo a favor" and is never counted. Stored expenses are never rewritten: the split is computed, so deleting a payment or
+      editing a purchase gives the right result again. Total cash counted for a card's purchases is always the sum of the purchases. */
+const cents = v => Math.round((Number(v) || 0) * 100);
+/** Last statement close of a card on or before date, and the due date of that statement. */
+function lastStatement(card, iso){
+  const cut = Number(card.cutoff_day); if (!isISO(iso) || !(cut>=1 && cut<=31)) return null;
+  const p = parseYMD(iso); let c = clampDay(p.y, p.m, cut); if (c.d > p.d) c = clampDay(p.y, p.m-1, cut);
+  const close = fmtYMD(c), sd = statementDates(close, card);
+  return sd ? { close, pay: sd.pay } : null;
+}
+/** Statement data saved with a new payment: the card's captured statement balance, only when it belongs to the statement that is
+    still unpaid on the payment date (latest close on or before the date, due on or after it; and the card's due date, if set, matches). */
+function paymentStatement(card, iso){
+  const st = card && lastStatement(card, iso);
+  if (!st || iso > st.pay || !capturedNum(card.statement_balance) || Number(card.statement_balance) <= 0) return { statement_close:'', statement_balance:'' };
+  if (isISO(card.due_date) && card.due_date !== st.pay) return { statement_close:'', statement_balance:'' };
+  return { statement_close: st.close, statement_balance: round2(card.statement_balance) };
+}
+const isCardPurchase = e => counted(e) && e.payment_method === 'Credit Card' && isISO(e.date) && Number(e.amount) > 0;
+let PLAN_CACHE = { key: null, plan: null };
+function cardPaymentPlan(d){
+  const pays = (d.CardPayments||[]).filter(p => isISO(p.date) && cents(p.amount) > 0 && d.Cards.some(c => c.id === p.card_id))
+    .slice().sort((a,b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
+  const plan = { pieces: {}, left: {}, prior: [], byPayment: {} };
+  if (!pays.length) return plan;
+  const key = JSON.stringify([pays, d.Cards.map(c => [c.id, c.cutoff_day, c.payment_day]), d.Expenses.filter(e => e.payment_method === 'Credit Card').map(e => [e.id, e.date, e.cash_date, e.amount, e.card_id, e.status])]);
+  if (PLAN_CACHE.key === key) return PLAN_CACHE.plan;
+  const left = {}, priorLeft = {};
+  for (const p of pays){
+    const card = d.Cards.find(c => c.id === p.card_id);
+    let rest = cents(p.amount);
+    const r = { id: p.id, card_id: p.card_id, date: p.date, amount: round2(p.amount), prior: 0, statement: 0, after: 0, excess: 0, purchases: [], statementClose: p.statement_close || '' };
+    // 1) statement balance not recorded in the app
+    if (isISO(p.statement_close) && capturedNum(p.statement_balance)){
+      const k = p.card_id + '|' + p.statement_close;
+      if (priorLeft[k] === undefined){
+        const recorded = d.Expenses.filter(e => isCardPurchase(e) && e.card_id === p.card_id && (statementDates(e.date, card) || {}).close === p.statement_close).reduce((t,e) => t + cents(e.amount), 0);
+        priorLeft[k] = Math.max(0, cents(p.statement_balance) - recorded);
+      }
+      const use = Math.min(rest, priorLeft[k]);
+      if (use > 0){ priorLeft[k] -= use; rest -= use; r.prior = use / 100; r.statement += use;
+        plan.prior.push({ id: 'cpprior_' + p.id, date: p.date, cash_date: p.date, category: '', subcategory: '', description: '', payment_method: 'Credit Card', amount: use / 100, essential: 'Yes', card_id: p.card_id, status: 'Counted', _prior: p.id }); }
+    }
+    // 2) recorded purchases not yet due, oldest first
+    const owed = d.Expenses.filter(e => isCardPurchase(e) && e.card_id === p.card_id && e.date <= p.date && String(e.cash_date) >= p.date)
+      .sort((a,b) => a.date.localeCompare(b.date) || String(a.cash_date).localeCompare(String(b.cash_date)) || String(a.id).localeCompare(String(b.id)));
+    for (const e of owed){
+      if (rest <= 0) break;
+      if (left[e.id] === undefined) left[e.id] = cents(e.amount);
+      const use = Math.min(rest, left[e.id]); if (use <= 0) continue;
+      left[e.id] -= use; rest -= use;
+      (plan.pieces[e.id] = plan.pieces[e.id] || []).push({ date: p.date, amount: use / 100, payment_id: p.id });
+      const sd = statementDates(e.date, card), inStatement = sd && sd.close <= p.date;
+      if (inStatement) r.statement += use; else r.after += use;
+      r.purchases.push({ id: e.id, amount: use / 100, split: left[e.id] > 0 });
+    }
+    r.statement /= 100; r.after /= 100; r.excess = rest / 100; r.applied = round2(r.amount - r.excess);
+    plan.byPayment[p.id] = r;
+  }
+  for (const id in left) plan.left[id] = left[id] / 100;
+  PLAN_CACHE = { key, plan };
+  return plan;
+}
+/** Where the cash of an expense goes: [{date, amount, paid}] (paid = covered by a payment). Not a card purchase → its cash date. */
+function cashPieces(e, plan){
+  const pcs = plan.pieces[e.id];
+  if (!pcs) return [{ date: e.cash_date, amount: Number(e.amount)||0, paid: false }];
+  const out = pcs.map(x => ({ date: x.date, amount: x.amount, paid: true, payment_id: x.payment_id }));
+  if (plan.left[e.id] > 0) out.push({ date: e.cash_date, amount: plan.left[e.id], paid: false });
+  return out;
+}
+/** Expenses (and parts of them) whose cash leaves the bank in month mk. A purchase split by a payment appears once per part. */
 function cashFlowExpenses(d, mk){
-  const km = kindMap(d.Categories);
-  return d.Expenses.filter(e => counted(e) && monthOf(e.cash_date)===mk && SPEND_KINDS.has(km[e.category]||'Expense'));
+  const km = kindMap(d.Categories), plan = cardPaymentPlan(d), out = [];
+  for (const e of d.Expenses){
+    if (!counted(e) || !SPEND_KINDS.has(km[e.category]||'Expense')) continue;
+    if (!plan.pieces[e.id]){ if (monthOf(e.cash_date) === mk) out.push(e); continue; }
+    for (const pc of cashPieces(e, plan)) if (monthOf(pc.date) === mk) out.push(Object.assign({}, e, { cash_date: pc.date, amount: pc.amount }, pc.paid ? { _paidBy: pc.payment_id } : {}));
+  }
+  for (const pr of plan.prior) if (monthOf(pr.cash_date) === mk) out.push(pr);
+  return out;
+}
+/** What is still owed on recorded purchases of a card (after payments), counting only parts due on or after `from`. */
+function cardUnpaid(d, cardId, from, upToPurchase){
+  const plan = cardPaymentPlan(d);
+  return round2(d.Expenses.filter(e => counted(e) && e.payment_method === 'Credit Card' && e.card_id === cardId && (!upToPurchase || e.date <= upToPurchase))
+    .reduce((t,e) => t + cashPieces(e, plan).filter(pc => !pc.paid && String(pc.date) >= from).reduce((s,pc) => s + pc.amount, 0), 0));
+}
+/** Saldo a favor of a card: the part of its payments not applied to anything. */
+function cardCredit(d, cardId){
+  const plan = cardPaymentPlan(d);
+  return round2(Object.values(plan.byPayment).filter(r => r.card_id === cardId).reduce((t,r) => t + r.excess, 0));
 }
 /** Cash flow by cash_date; Bank Fees included. */
 function cashFlowTotal(d, mk){ return round2(cashFlowExpenses(d, mk).reduce((t,e)=>t+Number(e.amount||0),0)); }
@@ -1761,8 +1913,14 @@ function buildSnapshot(d, mk, closedAt, balances){
     cards: d.Cards.map(c => ({ id:c.id, name:c.name, last4:c.last4, statement_date: statementCloseIn(c, mk),
       statement_balance: (balances && typeof balances[c.id] === 'number' && isFinite(balances[c.id])) ? round2(balances[c.id]) : NOT_CAPTURED,
       minimum_payment:c.minimum_payment, no_interest_payment:c.no_interest_payment,
-      unpaid: round2(d.Expenses.filter(e => counted(e) && e.payment_method==='Credit Card' && e.card_id===c.id && isISO(e.date) && e.date <= end && String(e.cash_date) > end).reduce((t,e)=>t+Number(e.amount||0),0)) }))
+      unpaid: unpaidAfter(d, c.id, end) }))
   };
+}
+/** Recorded purchases of a card made by `end` whose cash leaves after `end` (payments made by then are taken into account). */
+function unpaidAfter(d, cardId, end){
+  const plan = cardPaymentPlan(d);
+  return round2(d.Expenses.filter(e => counted(e) && e.payment_method === 'Credit Card' && e.card_id === cardId && isISO(e.date) && e.date <= end)
+    .reduce((t,e) => t + cashPieces(e, plan).filter(pc => String(pc.date) > end).reduce((s,pc) => s + pc.amount, 0), 0));
 }
 function snapshotFor(d, mk){ return (d.MonthSnapshots||[]).find(r => r.month === mk) || null; }
 const SNAP_FIELDS = ['income','accrued','cash_flow','unallocated','planned_savings','bank_fees']; // labels: t('snapf.' + field)
@@ -2164,7 +2322,8 @@ function defaultData(){
     IrregularIncome: [],
     MonthSnapshots: [],
     GoalsFunds: [],
-    GoalContributions: []
+    GoalContributions: [],
+    CardPayments: []
   };
 }
 
@@ -2283,7 +2442,7 @@ const Sheets = {
 };
 function mergeData(remote, local){
   const out = {};
-  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id, MonthSnapshots:o=>o.month, GoalsFunds:o=>o.id, GoalContributions:o=>o.id };
+  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id, MonthSnapshots:o=>o.month, GoalsFunds:o=>o.id, GoalContributions:o=>o.id, CardPayments:o=>o.id };
   for (const t of TABLE_NAMES){
     const seen = new Set((remote[t]||[]).map(keyOf[t]));
     out[t] = [...(remote[t]||[]), ...(local[t]||[]).filter(o => !seen.has(keyOf[t](o)))];
@@ -2793,7 +2952,7 @@ function cardDuePanel(d, today){
   return '<ul class="list">' + d.Cards.map(c => {
     const due = (isISO(c.due_date) && c.due_date >= today) ? c.due_date : nextCardPayment(c, today);
     const days = due ? diffDays(today, due) : null;
-    const expected = round2(d.Expenses.filter(e=>counted(e) && e.card_id===c.id && e.payment_method==='Credit Card' && e.cash_date===due).reduce((t,e)=>t+Number(e.amount||0),0));
+    const plan = cardPaymentPlan(d), expected = round2(d.Expenses.filter(e=>counted(e) && e.card_id===c.id && e.payment_method==='Credit Card').reduce((t,e)=>t+cashPieces(e, plan).filter(pc => !pc.paid && pc.date===due).reduce((s,pc)=>s+pc.amount,0),0));
     const warn = days !== null && days <= 7;
     return `<li><div class="main"><div class="t">${esc(cardLabel(c))}</div><div class="sub">${t('due.due', { date: esc(fmtDate(due)) })} · ${t('due.window', { w: esc(windowLabel(c)) })}${c.statement_balance!=='' ? ' · ' + t('due.statement', { x: money(c.statement_balance) }) : ''}${c.no_interest_payment!=='' ? ' · ' + t('due.noInterest', { x: money(c.no_interest_payment) }) : ''}${c.minimum_payment!=='' ? ' · ' + t('due.minimum', { x: money(c.minimum_payment) }) : ''}</div><div class="sub">${t('due.expected', { x: money(expected) })}</div></div>
       ${warn ? `<span class="badge ${days<=2?'bad':'warn'}">⚠ ${days===0 ? t('due.today') : days===1 ? t('due.tomorrow') : t('due.inDaysWarn', { n: days })}</span>` : `<span class="badge">${tn('due.inDays', days)}</span>`}</li>`;
@@ -2906,7 +3065,7 @@ function renderLog(){
       <div class="row"><strong>${tn('log.count', list.length)}</strong><span class="spacer"></span><span>${t('log.countedTotal')} <strong>${money(total)}</strong></span></div>
       ${list.length ? `<ul class="list">${list.map(e => `<li class="exp${e.status==='Excluded'?' excluded':''}">
         ${catBadge(e.category)}<div class="main"><div class="t">${esc(e.description || e.subcategory || e.category)}</div>
-        <div class="sub">${esc(fmtDate(e[key]))}${key==='date' && e.cash_date!==e.date ? ' · ' + t('log.cashOn', { date: esc(fmtDate(e.cash_date)) }) : key==='cash_date' && e.cash_date!==e.date ? ' · ' + t('log.boughtOn', { date: esc(fmtDate(e.date)) }) : ''} · ${esc(e.category)}${e.subcategory?' › '+esc(e.subcategory):''} · ${esc(e.payment_method==='Credit Card' ? cardLabel(cardById(e.card_id))||lbl('pm', 'Credit Card') : lbl('pm', e.payment_method))}${e.essential==='No' ? ' · ' + t('log.nonEssential') : ''}${e.status==='Excluded' ? ` · <span class="badge">${t('status.Excluded')}</span>` : ''}${paidFromRowOf(d, e.id) ? ` · <span class="badge good">${t('add.paidFrom')}</span>` : ''}</div></div>
+        <div class="sub">${esc(fmtDate(e[key]))}${key==='date' && e.cash_date!==e.date ? ' · ' + t('log.cashOn', { date: esc(fmtDate(e.cash_date)) }) : key==='cash_date' && e.cash_date!==e.date ? ' · ' + t('log.boughtOn', { date: esc(fmtDate(e.date)) }) : ''} · ${esc(e.category)}${e.subcategory?' › '+esc(e.subcategory):''} · ${esc(e.payment_method==='Credit Card' ? cardLabel(cardById(e.card_id))||lbl('pm', 'Credit Card') : lbl('pm', e.payment_method))}${e.essential==='No' ? ' · ' + t('log.nonEssential') : ''}${e.status==='Excluded' ? ` · <span class="badge">${t('status.Excluded')}</span>` : ''}${paidFromRowOf(d, e.id) ? ` · <span class="badge good">${t('add.paidFrom')}</span>` : ''}${paidNote(d, e)}</div></div>
         <div class="amt">${money(e.amount)}</div>
         <div class="acts"><button class="btn sm" data-edit="${esc(e.id)}" aria-label="${esc(t('common.edit'))}">${t('common.edit')}</button>
         <button class="btn sm danger" data-del="${esc(e.id)}" aria-label="${esc(t('common.delete'))}">✕</button></div></li>`).join('')}</ul>` : `<p class="muted small">${t('log.none')}</p>`}
@@ -3231,6 +3390,12 @@ function editIncome(id){
 }
 
 /* ---------------- Cards ---------------- */
+/** Log note for a card purchase covered by a payment: "pagada el 6 dic 2026" or "$1,000.00 pagado el 6 dic 2026". */
+function paidNote(d, e){
+  const pcs = cardPaymentPlan(d).pieces[e.id]; if (!pcs) return '';
+  const left = cardPaymentPlan(d).left[e.id] > 0;
+  return ' · ' + pcs.map(pc => left || pcs.length > 1 ? t('cp.partPaid', { x: money(pc.amount), date: esc(fmtDate(pc.date)) }) : t('cp.paidOn', { date: esc(fmtDate(pc.date)) })).join(' · ');
+}
 function renderCards(){
   const d = D(), today = todayISO();
   $('#main').innerHTML = `
@@ -3239,11 +3404,11 @@ function renderCards(){
     ${d.Cards.map(c => {
       const due = (isISO(c.due_date) && c.due_date >= today) ? c.due_date : nextCardPayment(c, today);
       const days = due ? diffDays(today, due) : null;
-      const pending = round2(d.Expenses.filter(e=>counted(e)&&e.card_id===c.id&&e.payment_method==='Credit Card'&&e.cash_date>=today).reduce((s,e)=>s+Number(e.amount||0),0));
+      const pending = cardUnpaid(d, c.id, today), credit = cardCredit(d, c.id);
       const util = Number(c.credit_limit)>0 && c.statement_balance!=='' ? Math.round(Number(c.statement_balance)/Number(c.credit_limit)*100) : null;
       const v = x => x===''||x===undefined ? '<span class="muted">—</span>' : money(x);
       return `<div class="card"><div class="row"><h3 style="margin:0">${esc(c.name)} <span class="muted">${c.last4?'•••• '+esc(c.last4):''}</span></h3><span class="spacer"></span>
-        ${days!==null && days<=7 ? `<span class="badge ${days<=2?'bad':'warn'}">⚠ ${tn('card.dueIn', days)}</span>`:''}<button class="btn sm" data-sim="${esc(c.id)}">${t('card.simulate')}</button><button class="btn sm" data-card="${esc(c.id)}">${t('common.edit')}</button></div>
+        ${days!==null && days<=7 ? `<span class="badge ${days<=2?'bad':'warn'}">⚠ ${tn('card.dueIn', days)}</span>`:''}<button class="btn sm primary" data-cpay="${esc(c.id)}">${t('cp.register')}</button><button class="btn sm" data-sim="${esc(c.id)}">${t('card.simulate')}</button><button class="btn sm" data-card="${esc(c.id)}">${t('common.edit')}</button></div>
         <dl class="kv" style="margin-top:10px">
           <dt>${t('card.statementBalance')}</dt><dd>${v(c.statement_balance)}</dd>
           <dt>${t('card.minimum')}</dt><dd>${v(c.minimum_payment)}</dd>
@@ -3254,13 +3419,88 @@ function renderCards(){
           <dt>${t('card.limit')}</dt><dd>${v(c.credit_limit)}${util!==null?` <span class="muted small">(${t('card.used', { pct: util })})</span>`:''}</dd>
           <dt>${t('card.apr')}</dt><dd>${c.apr===''?'<span class="muted">—</span>':esc(c.apr)+'%'}${c.apr_variable==='Yes'?` <span class="badge">${t('inc.variable')}</span>`:''}</dd>
           <dt>${t('card.pending')}</dt><dd>${money(pending)}</dd>
-        </dl>${c.notes?`<p class="small muted">${esc(c.notes)}</p>`:''}</div>`;
+          ${credit > 0 ? `<dt>${t('cp.credit')}</dt><dd class="pos" data-credit="${esc(c.id)}">${money(credit)}</dd>` : ''}
+        </dl>${c.notes?`<p class="small muted">${esc(c.notes)}</p>`:''}${cardPaymentsList(d, c)}</div>`;
     }).join('')}
     <button class="btn primary" id="addCard">${t('card.add')}</button>
     <p class="muted small">${t('card.privacy')}</p>`;
   $('#addCard').onclick = () => editCard(null);
   $('#main').querySelectorAll('[data-card]').forEach(b => b.onclick = () => editCard(b.dataset.card));
   $('#main').querySelectorAll('[data-sim]').forEach(b => b.onclick = () => openPaymentSimulator(b.dataset.sim));
+  $('#main').querySelectorAll('[data-cpay]').forEach(b => b.onclick = () => openCardPayment(b.dataset.cpay));
+  $('#main').querySelectorAll('[data-cpdel]').forEach(b => b.onclick = () => {
+    const i = (d.CardPayments||[]).findIndex(p => p.id === b.dataset.cpdel); if (i < 0) return;
+    const p = d.CardPayments[i];
+    if (confirm(t('cp.confirmDel', { x: money(p.amount), date: fmtDate(p.date) }))){ d.CardPayments.splice(i, 1); saveTables('CardPayments'); render(); toast(t('cp.deleted')); }
+  });
+}
+/* ---------------- Registrar pago (pago adelantado a una tarjeta) ---------------- */
+/** How a payment was applied, in words (statement / after the cutoff / saldo a favor). */
+function cardPaymentSummary(r){
+  const parts = [];
+  if (r.statement > 0) parts.push(t('cp.toStatement', { x: money(r.statement) }) + (r.prior > 0 ? ' ' + t('cp.inclPrior', { x: money(r.prior) }) : ''));
+  if (r.after > 0) parts.push(t('cp.toAfter', { x: money(r.after) }));
+  if (r.excess > 0) parts.push(t('cp.toCredit', { x: money(r.excess) }));
+  return parts.join(' · ');
+}
+function cardPaymentsList(d, c){
+  const rows = (d.CardPayments||[]).filter(p => p.card_id === c.id).slice().sort((a,b) => b.date.localeCompare(a.date));
+  if (!rows.length) return '';
+  const plan = cardPaymentPlan(d);
+  return `<details class="more" data-cplist="${esc(c.id)}"><summary>${t('cp.list', { n: rows.length })}</summary>${rows.map(p => { const r = plan.byPayment[p.id];
+    return `<div class="gper" data-cprow="${esc(p.id)}"><div class="cashline" style="margin:0"><span>${esc(fmtDate(p.date))}${p.notes ? ' · ' + esc(p.notes) : ''}</span><span class="row" style="gap:6px;flex-wrap:nowrap"><strong>${money(p.amount)}</strong><button class="btn sm danger" data-cpdel="${esc(p.id)}" aria-label="${esc(t('cp.delAria'))}">✕</button></span></div>${r ? `<p class="muted small" style="margin:4px 0 0">${cardPaymentSummary(r)}</p>` : ''}</div>`; }).join('')}
+    <p class="muted small">${t('cp.listNote')}</p></details>`;
+}
+function openCardPayment(cardId){
+  const d = D(), dlg = $('#dlg'), form = $('#dlgForm');
+  if (!d.Cards.length) return;
+  let card = d.Cards.find(c => c.id === cardId) || d.Cards[0];
+  form.innerHTML = `<h2>${t('cp.register')}</h2>
+    <p class="muted small" style="margin-top:0">${t('cp.intro')}</p>
+    <label class="f"><span>${t('simp.card')}</span><select id="cpCard">${d.Cards.map(c => opt(c.id, card.id, cardLabel(c))).join('')}</select></label>
+    <div class="form-grid">
+      <label class="f"><span>${t('cp.amount')}</span><input id="cpAmount" inputmode="decimal" placeholder="$0.00"></label>
+      <label class="f"><span>${t('simp.date')}</span><input id="cpDate" type="date" value="${esc(todayISO())}"></label>
+    </div>
+    <label class="f"><span>${t('common.notesOptional')}</span><input id="cpNotes"></label>
+    <div id="cpOut" aria-live="polite"></div>
+    <div class="callout bad hidden" id="cpErr"></div>
+    <div class="actions"><span class="spacer"></span><button type="button" class="btn" id="cpCancel">${t('common.cancel')}</button><button type="submit" class="btn primary">${t('cp.register')}</button></div>`;
+  const read = () => {
+    card = d.Cards.find(c => c.id === $('#cpCard').value) || card;
+    const raw = $('#cpAmount').value.trim();
+    return { card, amount: raw === '' ? NaN : parseMoney(raw), date: $('#cpDate').value, notes: $('#cpNotes').value.trim() };
+  };
+  const rowOf = v => normalizeRow('CardPayments', Object.assign({ id: uid('cp_'), card_id: v.card.id, date: v.date, amount: round2(v.amount), notes: v.notes }, paymentStatement(v.card, v.date)));
+  const calc = () => {
+    const v = read(), out = $('#cpOut');
+    const st = isISO(v.date) ? lastStatement(v.card, v.date) : null, ps = isISO(v.date) ? paymentStatement(v.card, v.date) : { statement_close:'' };
+    const stLine = !st ? '' : ps.statement_close ? t('cp.stCaptured', { close: esc(fmtDate(st.close)), x: money(ps.statement_balance) }) : t('cp.stNone', { close: esc(fmtDate(st.close)) });
+    if (!(v.amount > 0) || !isISO(v.date)){ out.innerHTML = `<p class="muted small">${stLine ? stLine + ' ' : ''}${t('cp.owed', { x: money(cardUnpaid(d, v.card.id, isISO(v.date) ? v.date : todayISO(), isISO(v.date) ? v.date : todayISO())) })}</p>`; return; }
+    const row = rowOf(v), trial = Object.assign({}, d, { CardPayments: [...(d.CardPayments||[]), row] }), r = cardPaymentPlan(trial).byPayment[row.id];
+    const n = r.purchases.length, split = r.purchases.filter(x => x.split).length;
+    const line = (k, val, help, cls = '') => `<div class="simrow ${cls}"><div class="hd"><span>${k}</span><strong>${val}</strong></div>${help ? `<p class="muted small">${help}</p>` : ''}</div>`;
+    out.innerHTML = (stLine ? `<p class="muted small">${stLine}</p>` : '')
+      + line(t('cp.rowStatement'), money(r.statement), r.prior > 0 ? t('cp.priorHelp', { x: money(r.prior) }) : '')
+      + line(t('cp.rowAfter'), money(r.after), '')
+      + line(t('cp.rowPurchases'), String(n), split ? tn('cp.splitHelp', split) : '')
+      + line(t('cp.credit'), money(r.excess), r.excess > 0 ? t('cp.creditHelp') : '', r.excess > 0 ? 'warn' : '')
+      + `<p class="muted small">${t('cp.notSpending', { date: esc(fmtDate(v.date)) })}</p>`;
+  };
+  form.oninput = calc; form.onchange = calc;
+  form.onsubmit = ev => {
+    ev.preventDefault();
+    const v = read(), err = $('#cpErr');
+    const msg = !d.Cards.some(c => c.id === v.card.id) ? t('err.chooseCard') : !(v.amount > 0) ? t('err.amountPositive') : !isISO(v.date) ? t('err.date') : '';
+    if (msg){ err.textContent = msg; err.classList.remove('hidden'); return; }
+    const row = rowOf(v);
+    d.CardPayments = d.CardPayments || []; d.CardPayments.push(row);
+    saveTables('CardPayments'); dlg.close(); render();
+    const r = cardPaymentPlan(d).byPayment[row.id];
+    toast(t('cp.saved', { x: money(row.amount), card: v.card.name }) + (r && r.excess > 0 ? ' ' + t('cp.savedCredit', { x: money(r.excess) }) : ''));
+  };
+  $('#cpCancel').onclick = () => dlg.close();
+  calc(); dlg.showModal();
 }
 /* ---------------- Simular pago (panel; calculation only) ---------------- */
 const SIM_STATUS_KEYS = { 'sin tasa': 'simp.noRate', 'sin fecha límite': 'simp.noDue', 'estimado': 'simp.estimated' };
@@ -3349,7 +3589,7 @@ function editCard(id){
     if (changedRule){ n = recalcCardExpenses(d.Expenses, d.Cards, c.id); if (n) Store.touch('Expenses'); }
     saveTables('Cards'); render();
     if (changedRule) toast(tn('card.recalc', n));
-  }, id ? { label: t('common.delete'), disabled: d.Expenses.some(e=>e.card_id===id), title: t('card.cantDelete'), run: () => { d.Cards.splice(d.Cards.indexOf(c),1); saveTables('Cards'); render(); } } : null);
+  }, id ? { label: t('common.delete'), disabled: d.Expenses.some(e=>e.card_id===id) || (d.CardPayments||[]).some(p=>p.card_id===id), title: t('card.cantDelete'), run: () => { d.Cards.splice(d.Cards.indexOf(c),1); saveTables('Cards'); render(); } } : null);
 }
 
 /* ---------------- Backup ---------------- */
@@ -3434,7 +3674,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
-  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
+  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, cardPaymentPlan, cashPieces, cashFlowExpenses, cardUnpaid, cardCredit, unpaidAfter, lastStatement, paymentStatement, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, monthName, monthShort, fmtStamp, parseMoney,
   t, tn, lbl, setLang, getLang: () => LANG, I18N, LANGS, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only

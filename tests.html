@@ -891,6 +891,137 @@ async function run(BT, win){
     BT.setLang('es', false); win.location.hash = '#dashboard'; await tick(); BT.render();
   }
 
+  // ---- Pago adelantado (CardPayments): payments before the due date move the cash date of what they cover
+  const G22 = 'Pago adelantado';
+  {
+    const doc = win.document, St = BT.Store;
+    const keep = { data: St.data, dirty: St.dirty, fetch: win.fetch, confirm: win.confirm };
+    const tick = () => new Promise(r => setTimeout(r, 40));
+    const base = () => {
+      const d = BT.defaultData();
+      Object.assign(d.Cards[0], { name:'BBVA', last4:'3845', cutoff_day:3, payment_day:23, payment_window_days:0, statement_balance:3845, minimum_payment:1357.5, no_interest_payment:3845, due_date:'2026-12-23' });
+      Object.assign(d.Cards[1], { last4:'2001', cutoff_day:23, payment_day:12, payment_window_days:0, statement_balance:0, due_date:'' });
+      return d;
+    };
+    const X = (d, id, date, amount, card, cat = 'Supermercado') => { const e = BT.normalizeRow('Expenses', { id, date, category: cat, description: id, payment_method:'Credit Card', amount, card_id: card, status:'Counted', essential:'Yes' }); e.cash_date = BT.computeCashDate(e, d.Cards); d.Expenses.push(e); return e; };
+    const pay = (d, id, card, date, amount) => { const c = d.Cards.find(x => x.id === card); const row = BT.normalizeRow('CardPayments', Object.assign({ id, card_id: card, date, amount }, BT.paymentStatement(c, date))); d.CardPayments.push(row); return row; };
+    const cardOut = (d, mk, card) => +BT.cashFlowBreakdown(d, mk).filter(g => g.type === 'card' && g.card && g.card.id === card).reduce((t,g) => t + g.amount, 0).toFixed(2);
+    const groups = (d, mk, card) => BT.cashFlowBreakdown(d, mk).filter(g => g.type === 'card' && g.card && g.card.id === card).map(g => [g.date, g.amount]);
+    const sumP = (d, card) => +d.Expenses.filter(e => e.card_id === card).reduce((t,e) => t + e.amount, 0).toFixed(2);
+
+    // 1. Caso BBVA ••3845 as specified: $3,845.00 statement (recorded) + $1,612.42 after the cutoff, paid $5,457.42 on Dec 6
+    const a = base();
+    X(a,'s1','2026-11-10',2000,'card_bancomer'); X(a,'s2','2026-11-24',1845,'card_bancomer');           // statement closing Dec 3, due Dec 23
+    X(a,'n1','2026-12-04',1000,'card_bancomer'); X(a,'n2','2026-12-05',612.42,'card_bancomer');         // after the cutoff, due Jan 23
+    a.Income[0].amount = 20000;
+    const aBefore = { dec: groups(a,'2026-12','card_bancomer'), jan: groups(a,'2027-01','card_bancomer'), uDec: BT.monthSummary(a,'2026-12').unallocated, uJan: BT.monthSummary(a,'2027-01').unallocated,
+      accrued: [BT.accruedTotal(a,'2026-11'), BT.accruedTotal(a,'2026-12')], exp: JSON.stringify(a.Expenses) };
+    check(G22, 'BBVA before the payment: Dec 23 $3,845.00, Jan 23 $1,612.42', [aBefore.dec, aBefore.jan], [[['2026-12-23', 3845]], [['2027-01-23', 1612.42]]]);
+    const pa = pay(a, 'p1', 'card_bancomer', '2026-12-06', 5457.42);
+    check(G22, 'Payment saves the captured statement it applies to (cutoff Dec 3, $3,845.00)', [pa.statement_close, pa.statement_balance], ['2026-12-03', 3845]);
+    const ra = BT.cardPaymentPlan(a).byPayment.p1;
+    check(G22, 'BBVA: applied $3,845.00 to the statement and $1,612.42 after the cutoff, nothing left over', [ra.statement, ra.prior, ra.after, ra.excess, ra.applied], [3845, 0, 1612.42, 0, 5457.42]);
+    check(G22, 'BBVA: December cash flow has $5,457.42 on Dec 6 (and nothing on Dec 23)', groups(a,'2026-12','card_bancomer'), [['2026-12-06', 5457.42]]);
+    check(G22, 'BBVA: January has nothing from BBVA', [groups(a,'2027-01','card_bancomer'), BT.cashFlowTotal(a,'2027-01')], [[], 0]);
+    check(G22, 'BBVA: December unallocated cash drops by what leaves the account ($5,457.42 in all; $1,612.42 more than before)',
+      [+(BT.monthSummary(a,'2026-12').income - BT.monthSummary(a,'2026-12').unallocated - BT.monthSummary(a,'2026-12').plannedSavings).toFixed(2), +(aBefore.uDec - BT.monthSummary(a,'2026-12').unallocated).toFixed(2), +(BT.monthSummary(a,'2027-01').unallocated - aBefore.uJan).toFixed(2)], [5457.42, 1612.42, 1612.42]);
+    check(G22, 'BBVA: not counted twice — December + January outflows = sum of purchases ($5,457.42), before and after', [+(cardOut(a,'2026-12','card_bancomer') + cardOut(a,'2027-01','card_bancomer')).toFixed(2), sumP(a,'card_bancomer'), +(aBefore.dec.concat(aBefore.jan).reduce((t,g)=>t+g[1],0)).toFixed(2)], [5457.42, 5457.42, 5457.42]);
+    check(G22, 'Payment is not spending: accrued spending and Gastos (stored expenses) unchanged', [[BT.accruedTotal(a,'2026-11'), BT.accruedTotal(a,'2026-12')], JSON.stringify(a.Expenses) === aBefore.exp, a.Expenses.length], [aBefore.accrued, true, 4]);
+    check(G22, 'BBVA card after the payment: nothing unpaid, no credit balance', [BT.cardUnpaid(a,'card_bancomer','2026-12-06'), BT.cardCredit(a,'card_bancomer')], [0, 0]);
+    check(G22, 'Month close (Dec 2026): cash flow includes the payment; Nov photo unchanged (purchases still paid after Nov 30)', [BT.buildSnapshot(a,'2026-12').cash_flow, BT.buildSnapshot(a,'2026-11').cards.find(c => c.id === 'card_bancomer').unpaid], [5457.42, 3845]);
+    a.CardPayments = [];
+    check(G22, 'Deleting the payment puts every purchase back on its due date', [groups(a,'2026-12','card_bancomer'), groups(a,'2027-01','card_bancomer')], [aBefore.dec, aBefore.jan]);
+
+    // 2. Same payment with the real BBVA purchases in the sheet: $3,845.00 statement, of which $1,520.16 is recorded in the app
+    const r = base();
+    [['b1','2026-11-24',549],['b2','2026-12-02',263.76],['b3','2026-12-03',707.4],['b4','2026-12-04',188],['b5','2026-12-04',352.02],['b6','2026-12-05',30],['b7','2026-12-05',75],['b8','2026-12-05',260]].forEach(([id,dt,x]) => X(r,id,dt,x,'card_bancomer'));
+    pay(r, 'p1', 'card_bancomer', '2026-12-06', 5457.42);
+    const rr = BT.cardPaymentPlan(r).byPayment.p1;
+    check(G22, 'Real data: statement $3,845.00 = $1,520.16 recorded (incl. Dec 3, the cutoff day) + $2,324.84 not recorded; after cutoff $905.02; credit $707.40', [rr.statement, rr.prior, rr.after, rr.excess], [3845, 2324.84, 905.02, 707.4]);
+    check(G22, 'Real data: December has $4,750.02 from BBVA on Dec 6; January nothing', [groups(r,'2026-12','card_bancomer'), groups(r,'2027-01','card_bancomer')], [[['2026-12-06', 4750.02]], []]);
+    check(G22, 'Real data: not counted twice — Dec + Jan = recorded purchases + the unrecorded statement part', +(cardOut(r,'2026-12','card_bancomer') + cardOut(r,'2027-01','card_bancomer')).toFixed(2), +(sumP(r,'card_bancomer') + 2324.84).toFixed(2));
+    check(G22, 'Real data: the unrecorded part is cash out only, never accrued spending', [BT.accruedTotal(r,'2026-12'), BT.accruedTotal(r,'2026-11')], [+(r.Expenses.filter(e => e.date >= '2026-12-01').reduce((t,e)=>t+e.amount,0)).toFixed(2), 549]);
+    check(G22, 'Real data: credit balance $707.40 shown on the card and not counted as spending or cash flow', [BT.cardCredit(r,'card_bancomer'), BT.cashFlowTotal(r,'2026-12')], [707.4, 4750.02]);
+
+    // 3. Amex partial payment (test only): $1,000.00 on purchases of $2,754.03
+    const m = base();
+    [['m1','2026-11-24',769.99],['m2','2026-11-24',349],['m3','2026-11-27',210],['m4','2026-11-29',569.25],['m5','2026-12-01',251.1],['m6','2026-12-03',604.69]].forEach(([id,dt,x]) => X(m,id,dt,x,'card_amex'));
+    check(G22, 'Amex: purchases add up to $2,754.03, all due Jan 12', [sumP(m,'card_amex'), groups(m,'2027-01','card_amex')], [2754.03, [['2027-01-12', 2754.03]]]);
+    pay(m, 'p1', 'card_amex', '2026-12-06', 1000);
+    const pm = BT.cardPaymentPlan(m), rm = pm.byPayment.p1;
+    check(G22, 'Amex $1,000.00: oldest first — $769.99 covered in full, $349.00 split into $230.01 paid + $118.99 left', rm.purchases, [{ id:'m1', amount:769.99, split:false }, { id:'m2', amount:230.01, split:true }]);
+    check(G22, 'Amex split: the paid part moves to Dec 6; the rest keeps Jan 12', BT.cashPieces(m.Expenses[1], pm).map(x => [x.date, x.amount, x.paid]), [['2026-12-06', 230.01, true], ['2027-01-12', 118.99, false]]);
+    check(G22, 'Amex: December $1,000.00 on Dec 6, January $1,754.03 on Jan 12; total = $2,754.03', [groups(m,'2026-12','card_amex'), groups(m,'2027-01','card_amex'), +(cardOut(m,'2026-12','card_amex') + cardOut(m,'2027-01','card_amex')).toFixed(2)], [[['2026-12-06', 1000]], [['2027-01-12', 1754.03]], 2754.03]);
+    check(G22, 'Amex: still owed $1,754.03, no credit; accrued unchanged', [BT.cardUnpaid(m,'card_amex','2026-12-06'), BT.cardCredit(m,'card_amex'), BT.accruedTotal(m,'2026-11')], [1754.03, 0, 1898.24]);
+    pay(m, 'p2', 'card_amex', '2026-12-10', 200);
+    check(G22, 'A second payment continues where the first stopped (rest of $349.00 first, then $210.00 in part)', BT.cardPaymentPlan(m).byPayment.p2.purchases, [{ id:'m2', amount:118.99, split:false }, { id:'m3', amount:81.01, split:true }]);
+
+    // 4. Excess → saldo a favor, never spending
+    const x = base();
+    [['m1','2026-11-24',769.99],['m2','2026-11-24',349],['m3','2026-11-27',210],['m4','2026-11-29',569.25],['m5','2026-12-01',251.1],['m6','2026-12-03',604.69]].forEach(([id,dt,v]) => X(x,id,dt,v,'card_amex'));
+    pay(x, 'p1', 'card_amex', '2026-12-06', 3000);
+    check(G22, 'Payment above what is owed: $2,754.03 applied, $245.97 credit balance', [BT.cardPaymentPlan(x).byPayment.p1.applied, BT.cardPaymentPlan(x).byPayment.p1.excess, BT.cardCredit(x,'card_amex')], [2754.03, 245.97, 245.97]);
+    check(G22, 'The excess is not cash flow nor spending: Dec + Jan = $2,754.03', [BT.cashFlowTotal(x,'2026-12'), BT.cashFlowTotal(x,'2027-01'), BT.accruedTotal(x,'2026-12')], [2754.03, 0, 855.79]);
+
+    // 5. What a payment can cover
+    const w = base();
+    X(w,'old','2026-10-30',100,'card_bancomer');   // due Nov 23: already due before the payment → not covered
+    X(w,'cur','2026-11-10',200,'card_bancomer');   // due Dec 23
+    X(w,'fut','2026-12-08',300,'card_bancomer');   // bought after the payment → not covered
+    X(w,'oth','2026-11-10',400,'card_amex');       // other card → not covered
+    w.Cards[0].statement_balance = '';
+    pay(w, 'p1', 'card_bancomer', '2026-12-06', 1000);
+    check(G22, 'Covers only purchases of that card, made by the payment date and not yet due; no statement captured → no unrecorded part', BT.cardPaymentPlan(w).byPayment.p1.purchases.map(p => p.id).concat([BT.cardPaymentPlan(w).byPayment.p1.prior, BT.cardPaymentPlan(w).byPayment.p1.excess]), ['cur', 0, 800]);
+    check(G22, 'Excluded purchases are not covered', (() => { const v = base(); X(v,'e1','2026-11-10',200,'card_amex').status = 'Excluded'; pay(v,'p1','card_amex','2026-12-06',100); return BT.cardPaymentPlan(v).byPayment.p1.excess; })(), 100);
+    { const c = base().Cards[0];
+      check(G22, 'Statement saved with a payment only while that statement is unpaid and matches the card\'s due date', [BT.paymentStatement(c,'2026-12-06').statement_balance, BT.paymentStatement(c,'2026-12-23').statement_balance, BT.paymentStatement(c,'2026-12-24').statement_balance, BT.paymentStatement(Object.assign({}, c, { due_date:'2027-01-23' }),'2026-12-06').statement_balance, BT.paymentStatement(Object.assign({}, c, { statement_balance:'' }),'2026-12-06').statement_balance], [3845, 3845, '', '', '']); }
+    { // language does not change any of this
+      const run = () => { const q = base(); [['m1','2026-11-24',769.99],['m2','2026-11-24',349]].forEach(([id,dt,v]) => X(q,id,dt,v,'card_amex')); pay(q,'p1','card_amex','2026-12-06',1000); const pl = BT.cardPaymentPlan(q); return JSON.stringify([pl.byPayment.p1, BT.cashFlowBreakdown(q,'2026-12').map(g=>[g.date,g.amount])]); };
+      BT.setLang('en', false); const en = run(); BT.setLang('es', false); const es = run();
+      ok(G22, 'Same allocation in Español and English', en === es, es.slice(0, 200)); }
+    { const c = BT.exportCSV(Object.assign(base(), { CardPayments: [BT.normalizeRow('CardPayments', { id:'p9', card_id:'card_amex', date:'2026-12-06', amount:1000, statement_close:'', statement_balance:'', notes:'nota' })] }));
+      check(G22, 'CSV backup includes CardPayments and restores it', BT.importCSV(c).CardPayments, [{ id:'p9', card_id:'card_amex', date:'2026-12-06', amount:1000, statement_close:'', statement_balance:'', notes:'nota' }]); }
+
+    // 6. In the app: Tarjetas → Registrar pago (preview, save, list, delete), Dashboard, Gastos
+    const u = base();
+    X(u,'s1','2026-11-10',2000,'card_bancomer'); X(u,'s2','2026-11-24',1845,'card_bancomer'); X(u,'n1','2026-12-04',1000,'card_bancomer'); X(u,'n2','2026-12-05',612.42,'card_bancomer');
+    St.data = u; St.dirty = {}; St.persist();
+    let calls = 0; win.fetch = async () => { calls++; return new Response('{}'); };
+    const expBefore = JSON.stringify(St.data.Expenses);
+    win.location.hash = '#cards'; await tick();
+    check(G22, 'Tarjetas: each card has "Registrar pago"', [...doc.querySelectorAll('#main [data-cpay]')].map(b => b.textContent.trim()), ['Registrar pago', 'Registrar pago']);
+    doc.querySelector('[data-cpay="card_bancomer"]').click(); await tick();
+    const set = (sel, v) => { const el = doc.querySelector(sel); el.value = v; el.dispatchEvent(new win.Event('input', { bubbles: true })); };
+    set('#cpAmount', '5,457.42'); set('#cpDate', '2026-12-06');
+    const prev = doc.querySelector('#cpOut').textContent.replace(/\s+/g, ' ');
+    ok(G22, 'Dialog preview: statement $3,845.00 (cutoff Dec 3), $1,612.42 after the cutoff, 4 purchases, credit $0.00', /corte 3 dic 2026\): \$3,845\.00/.test(prev) && /Al estado de cuenta\s*\$3,845\.00/.test(prev) && /A compras después del corte\s*\$1,612\.42/.test(prev) && /Compras cubiertas\s*4/.test(prev) && /Saldo a favor\s*\$0\.00/.test(prev) && /No es gasto/.test(prev), prev.slice(0, 400));
+    check(G22, 'Preview saves nothing', [St.data.CardPayments.length, St.pending()], [0, 0]);
+    set('#cpAmount', '0'); doc.querySelector('#dlgForm button[type=submit]').click(); await tick();
+    ok(G22, 'Amount zero is rejected', /mayor que cero/.test(doc.querySelector('#cpErr').textContent) && St.data.CardPayments.length === 0);
+    set('#cpAmount', '5,457.42'); doc.querySelector('#dlgForm button[type=submit]').click(); await tick();
+    const saved = St.data.CardPayments[0];
+    check(G22, 'Saved in CardPayments (only that tab pending), Gastos unchanged, no Google calls in test mode',
+      [saved && [saved.card_id, saved.date, saved.amount, saved.statement_close, saved.statement_balance], Object.keys(St.dirty), JSON.stringify(St.data.Expenses) === expBefore, calls], [['card_bancomer','2026-12-06',5457.42,'2026-12-03',3845], ['CardPayments'], true, 0]);
+    const cardTxt = doc.querySelector('[data-cpay="card_bancomer"]').closest('.card').textContent.replace(/\s+/g, ' ');
+    ok(G22, 'Card shows the payment and how it was applied', /Pagos registrados \(1\)/.test(cardTxt) && /Estado de cuenta \$3,845\.00 · después del corte \$1,612\.42/.test(cardTxt), cardTxt.slice(0, 600));
+    win.location.hash = '#log'; await tick();
+    const setF = async (name, v) => { const el = doc.querySelector(`#filters [name=${name}]`); el.value = v; el.dispatchEvent(new win.Event('change', { bubbles: true })); await tick(); };
+    await setF('from', '2026-11-01'); await setF('to', '2026-12-31');
+    const items = [...doc.querySelectorAll('#main .list li')].map(li => li.textContent.replace(/\s+/g, ' '));
+    ok(G22, 'Gastos: no payment row; the 4 purchases are marked "pagada el 6 dic 2026"', items.length === 4 && items.every(x => /pagada el 6 dic 2026/.test(x)) && !items.some(x => /5,457\.42/.test(x)), JSON.stringify(items).slice(0, 400));
+    BT.setLang('en', true); win.location.hash = '#cards'; await tick();
+    ok(G22, 'English: "Record payment" and "Recorded payments"', [...doc.querySelectorAll('#main [data-cpay]')].every(b => b.textContent.trim() === 'Record payment') && /Recorded payments \(1\)/.test(doc.querySelector('#main').textContent));
+    check(G22, 'English: same cash flow as in Español', groups(St.data,'2026-12','card_bancomer'), [['2026-12-06', 5457.42]]);
+    BT.setLang('es', true);
+    win.location.hash = '#cards'; await tick();
+    win.confirm = () => true;
+    doc.querySelector('[data-cpdel]').click(); await tick();
+    check(G22, 'Deleting the payment from the card restores the due dates', [St.data.CardPayments.length, groups(St.data,'2026-12','card_bancomer'), groups(St.data,'2027-01','card_bancomer')], [0, [['2026-12-23', 3845]], [['2027-01-23', 1612.42]]]);
+
+    win.fetch = keep.fetch; win.confirm = keep.confirm; St.data = keep.data; St.dirty = keep.dirty; St.persist();
+    win.location.hash = '#dashboard'; await tick(); BT.render();
+  }
+
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
   const G13 = 'Sync safety: new tab only';
   const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;
@@ -917,31 +1048,34 @@ async function run(BT, win){
     const a = await scenario(OLD_TABS, {});
     check(G13, 'Keeps the same spreadsheet ID (no new sheet)', [a.id, L.get('sheetId', null)], ['TEST_SHEET_ID','TEST_SHEET_ID']);
     check(G13, 'Never calls "create spreadsheet"', a.calls.filter(c=>c.method==='POST' && /\/spreadsheets$/.test(c.url)).length, 0);
-    check(G13, 'Only adds the missing tabs (IrregularIncome, MonthSnapshots, GoalsFunds, GoalContributions)', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome','addSheet:MonthSnapshots','addSheet:GoalsFunds','addSheet:GoalContributions']);
-    check(G13, 'Writes only the new tabs (headers)', writesOf(a.calls), ['IrregularIncome!A1','MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1']);
+    check(G13, 'Only adds the missing tabs (IrregularIncome, MonthSnapshots, GoalsFunds, GoalContributions, CardPayments)', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome','addSheet:MonthSnapshots','addSheet:GoalsFunds','addSheet:GoalContributions','addSheet:CardPayments']);
+    check(G13, 'Writes only the new tabs (headers)', writesOf(a.calls), ['IrregularIncome!A1','MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1','CardPayments!A1']);
     check(G13, 'Header row is id, date, source, amount, notes', a.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data.find(x=>x.range==='IrregularIncome!A1').values[0], ['id','date','source','amount','notes']);
-    ok(G13, 'Clears nothing outside the new tabs', clearsOf(a.calls).every(r=>/^(IrregularIncome|MonthSnapshots|GoalsFunds|GoalContributions)!/.test(r)), JSON.stringify(clearsOf(a.calls)));
+    ok(G13, 'Clears nothing outside the new tabs', clearsOf(a.calls).every(r=>/^(IrregularIncome|MonthSnapshots|GoalsFunds|GoalContributions|CardPayments)!/.test(r)), JSON.stringify(clearsOf(a.calls)));
     check(G13, 'Local expenses untouched', St.data.Expenses.map(e=>e.id), ['e1']);
-    const ALL_TABS = [...OLD_TABS, 'IrregularIncome', 'MonthSnapshots', 'GoalsFunds', 'GoalContributions'];
+    const ALL_TABS = [...OLD_TABS, 'IrregularIncome', 'MonthSnapshots', 'GoalsFunds', 'GoalContributions', 'CardPayments'];
     const b = await scenario(ALL_TABS, {});
     check(G13, 'All tabs already exist: no structural changes, no writes', [structOf(b.calls).length, writesOf(b.calls).length, clearsOf(b.calls).length], [0,0,0]);
     const b7 = await scenario([...OLD_TABS, 'IrregularIncome'], {});
-    check(G13, '7-tab sheet: adds only the tabs it lacks', structOf(b7.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['MonthSnapshots','GoalsFunds','GoalContributions']);
-    check(G13, '7-tab sheet: writes only the new headers', writesOf(b7.calls), ['MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1']);
+    check(G13, '7-tab sheet: adds only the tabs it lacks', structOf(b7.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['MonthSnapshots','GoalsFunds','GoalContributions','CardPayments']);
+    check(G13, '7-tab sheet: writes only the new headers', writesOf(b7.calls), ['MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1','CardPayments!A1']);
     const hdr = (calls, tab) => calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data.find(x=>x.range===tab+'!A1').values[0];
     check(G13, 'MonthSnapshots header columns', hdr(b7.calls, 'MonthSnapshots'), ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards']);
-    ok(G13, '7-tab sheet: clears nothing outside the new tabs', clearsOf(b7.calls).every(r=>/^(MonthSnapshots|GoalsFunds|GoalContributions)!/.test(r)), JSON.stringify(clearsOf(b7.calls)));
+    ok(G13, '7-tab sheet: clears nothing outside the new tabs', clearsOf(b7.calls).every(r=>/^(MonthSnapshots|GoalsFunds|GoalContributions|CardPayments)!/.test(r)), JSON.stringify(clearsOf(b7.calls)));
     const b8 = await scenario([...OLD_TABS, 'IrregularIncome', 'MonthSnapshots'], {});
-    check(G13, '8-tab sheet (with MonthSnapshots): adds only GoalsFunds and GoalContributions', structOf(b8.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['GoalsFunds','GoalContributions']);
-    check(G13, '8-tab sheet: writes only those two headers', writesOf(b8.calls), ['GoalsFunds!A1','GoalContributions!A1']);
+    check(G13, '8-tab sheet (with MonthSnapshots): adds only GoalsFunds, GoalContributions and CardPayments', structOf(b8.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['GoalsFunds','GoalContributions','CardPayments']);
+    check(G13, '8-tab sheet: writes only those headers', writesOf(b8.calls), ['GoalsFunds!A1','GoalContributions!A1','CardPayments!A1']);
     check(G13, 'GoalsFunds header columns', hdr(b8.calls, 'GoalsFunds'), ['id','type','name','target_amount','target_date','frequency','event_amount','notes']);
     check(G13, 'GoalContributions header columns', hdr(b8.calls, 'GoalContributions'), ['id','goal_id','date','amount','notes','paid_from']);
-    ok(G13, '8-tab sheet: clears nothing outside the two new tabs', clearsOf(b8.calls).every(r=>/^(GoalsFunds|GoalContributions)!/.test(r)), JSON.stringify(clearsOf(b8.calls)));
+    ok(G13, '8-tab sheet: clears nothing outside the new tabs', clearsOf(b8.calls).every(r=>/^(GoalsFunds|GoalContributions|CardPayments)!/.test(r)), JSON.stringify(clearsOf(b8.calls)));
+    const b10 = await scenario(ALL_TABS.filter(x => x !== 'CardPayments'), {});
+    check(G13, '10-tab sheet: adds only CardPayments, writes only its header, clears nothing else', [structOf(b10.calls).map(r=>r.addSheet && r.addSheet.properties.title), writesOf(b10.calls), clearsOf(b10.calls).every(r=>/^CardPayments!/.test(r))], [['CardPayments'], ['CardPayments!A1'], true]);
+    check(G13, 'CardPayments header columns', hdr(b10.calls, 'CardPayments'), ['id','card_id','date','amount','statement_close','statement_balance','notes']);
     const c = await scenario(ALL_TABS, { Expenses: 1 });
     check(G13, 'Offline queue unchanged: pending Expenses still pushed', writesOf(c.calls), ['Expenses!A1']);
     check(G13, 'Offline queue cleared after push', St.pending(), 0);
     const e = await scenario(OLD_TABS, { Expenses: 1 });
-    check(G13, 'Pending queue + missing tabs: pushes the queued table and the new tabs only', writesOf(e.calls).sort(), ['Expenses!A1','GoalContributions!A1','GoalsFunds!A1','IrregularIncome!A1','MonthSnapshots!A1']);
+    check(G13, 'Pending queue + missing tabs: pushes the queued table and the new tabs only', writesOf(e.calls).sort(), ['CardPayments!A1','Expenses!A1','GoalContributions!A1','GoalsFunds!A1','IrregularIncome!A1','MonthSnapshots!A1']);
     { // second device: sheet found in Drive (no saved ID) → the missing tab is added before the sheet is read
       const calls = [];
       win.fetch = async (url, opts={}) => {
@@ -955,7 +1089,7 @@ async function run(BT, win){
       St.data = JSON.parse(JSON.stringify(fixture)); St.dirty = {}; Sy.checked = false; L.del('sheetId'); L.set('pristine', false);
       const id = await Sy.ensureSheet();
       const iAdd = calls.findIndex(c => /:batchUpdate$/.test(c.url) && !/values:/.test(c.url)), iRead = calls.findIndex(c => /values:batchGet/.test(c.url));
-      check(G13, 'Found from another device: same sheet ID, missing tabs added before reading', [id, structOf(calls).map(r=>r.addSheet.properties.title), iAdd >= 0 && iAdd < iRead], ['FOUND_ID', ['MonthSnapshots','GoalsFunds','GoalContributions'], true]);
+      check(G13, 'Found from another device: same sheet ID, missing tabs added before reading', [id, structOf(calls).map(r=>r.addSheet.properties.title), iAdd >= 0 && iAdd < iRead], ['FOUND_ID', ['MonthSnapshots','GoalsFunds','GoalContributions','CardPayments'], true]);
     }
   } catch (err) {
     ok(G13, 'Sync scenario ran', false, err.message);
