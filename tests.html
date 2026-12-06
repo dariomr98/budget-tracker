@@ -778,6 +778,119 @@ async function run(BT, win){
     BT.setLang('es', false); delete win.__noReload; win.location.hash = '#dashboard'; await tick(); BT.render();
   }
 
+  // ---- Reglas que dependen de datos guardados: el mismo resultado en español y en inglés
+  const G21 = 'Reglas sin depender del idioma';
+  {
+    const doc = win.document, St = BT.Store;
+    const keep = { data: St.data, dirty: St.dirty, fetch: win.fetch, lang: win.localStorage.getItem('bt.test.lang'), goal: win.localStorage.getItem('bt.test.buyGoalId') };
+    let calls = 0; win.fetch = async () => { calls++; return new Response('{}'); };
+    const tick = () => new Promise(r => setTimeout(r, 40));
+    // Same rule, both languages: runs fn in Español and in English and returns both results
+    const both = fn => { BT.setLang('es', false); const es = JSON.stringify(fn()); BT.setLang('en', false); const en = JSON.stringify(fn()); BT.setLang('es', false); return { es, en, same: es === en, v: JSON.parse(es) }; };
+    const sameAs = (name, fn, expected) => { const r = both(fn); ok(G21, name + ' (es = en)', r.same && (expected === undefined || JSON.stringify(r.v) === JSON.stringify(expected)), r.same ? r.es.slice(0, 300) : `es ${r.es.slice(0, 200)} | en ${r.en.slice(0, 200)}`); };
+
+    const f = BT.defaultData();
+    f.Income[0].amount = 20000; f.Income[1].amount = 5000; f.Income[1].variable = 'Yes';
+    const X = (id, date, category, pm, amount, x = {}) => { const e = BT.normalizeRow('Expenses', Object.assign({ id, date, category, description: id, payment_method: pm, amount, essential: 'Yes', card_id: '', status: 'Counted' }, x)); e.cash_date = BT.computeCashDate(e, f.Cards); return e; };
+    f.Expenses = [
+      X('sup', '2026-11-05', 'Supermercado', 'Debit Card', 1000),
+      X('res', '2026-11-06', 'Restaurantes', 'Credit Card', 800, { card_id: 'card_amex', essential: 'No' }),
+      X('ban', '2026-11-07', 'Transporte', 'Credit Card', 300, { card_id: 'card_bancomer' }),
+      X('pay', '2026-11-12', 'Pagos de Tarjeta', 'Debit Card', 5000),
+      X('tra', '2026-11-13', 'Transferencias', 'Bank Transfer', 2000),
+      X('fee', '2026-11-14', 'Comisiones Bancarias', 'Debit Card', 50),
+      X('exc', '2026-11-15', 'Supermercado', 'Cash', 700, { status: 'Excluded' }),
+      X('fon', '2026-11-16', 'Seguros', 'Debit Card', 1200),
+    ];
+    f.Budget = [['Supermercado', 1200], ['Restaurantes', 500], ['Fondo de Emergencia', 3000], ['Diezmo', 1000]].map(([category, planned]) => ({ month: '2026-11', category, planned }));
+    f.GoalsFunds = [ BT.normalizeRow('GoalsFunds', { id: 'gv', type: 'goal', name: 'Vacaciones', target_amount: 20000, target_date: '2027-06-01' }),
+                     BT.normalizeRow('GoalsFunds', { id: 'gc', type: 'goal', name: 'Carro', target_amount: 400000, target_date: '2027-12-15' }),
+                     BT.normalizeRow('GoalsFunds', { id: 'gs', type: 'recurring', name: 'Seguro del auto', frequency: 'anual', event_amount: 12000, target_date: '2026-11-16' }) ];
+    f.GoalContributions = [ BT.normalizeRow('GoalContributions', { id: 'k1', goal_id: 'gc', date: '2026-11-01', amount: 200000, paid_from: 'no' }),
+                            BT.normalizeRow('GoalContributions', { id: 'k2', goal_id: 'gs', date: '2026-10-01', amount: 12000, paid_from: 'no' }) ];
+    BT.setPaidFrom(f, f.Expenses.find(e => e.id === 'fon'), 'gs');
+    f.IrregularIncome = [ BT.normalizeRow('IrregularIncome', { id: 'ir', date: '2026-11-20', source: 'Venta', amount: 1500 }) ];
+    const fBefore = JSON.stringify(f);
+
+    // 1. "Pagos de Tarjeta" (kind CardPayment) and "Transferencias" (kind Transfer) are out of spending and cash flow
+    sameAs('Cash flow excludes "Pagos de Tarjeta" and "Transferencias", counts bank fees', () => [BT.cashFlowTotal(f, '2026-11'), BT.accruedTotal(f, '2026-11')]);
+    { const r = both(() => BT.cashFlowTotal(f, '2026-11')); check(G21, 'Cash flow total in Nov: $1,000 + $50 + $1,200 (card payment $5,000, transfer $2,000 and excluded $700 left out)', r.v, 2250); }
+    sameAs('Cash-flow breakdown by card and by method', () => BT.cashFlowBreakdown(f, '2026-11').map(g => [g.type, g.cardName || g.method || '', g.date || '', g.amount, g.window || '']));
+    sameAs('Accrued spending by category (keys = names the user wrote)', () => BT.accruedByCategory(f, '2026-11'));
+    // 2. Payment method "Credit Card" (stored value) decides the cash date
+    sameAs('Cash date for "Credit Card" (Amex Nov 6 → Dec 12) and for "Debit Card" (same day)', () => [BT.computeCashDate(f.Expenses[1], f.Cards), BT.computeCashDate(f.Expenses[0], f.Cards)], ['2026-12-12', '2026-11-05']);
+    // 3. status "Excluded", essential "Yes"/"No"
+    sameAs('Essential split uses essential "Yes"/"No" and skips status "Excluded"', () => BT.essentialSplit(f, '2026-11'));
+    // 4. Category kind "Savings" (Fondo de Emergencia, Diezmo) → Ahorro planeado
+    sameAs('Ahorro planeado from Savings categories', () => BT.plannedSavings(f, '2026-11'), 4000);
+    sameAs('Budget status per category', () => ['Supermercado', 'Restaurantes', 'Transporte'].map(c => BT.budgetStatus(f, '2026-11', c)));
+    // 5. "Pagado desde Fondo": paid_from "sí" (stored value) — counts in spending, not subtracted again from unallocated cash
+    sameAs('"Pagado desde Fondo": the expense is linked to the fund by paid_from "sí"', () => f.GoalContributions.filter(r => r.id === 'pf_fon').map(r => [r.goal_id, r.paid_from, r.amount]), [['gs', 'sí', 1200]]);
+    sameAs('"Pagado desde Fondo": cash paid from funds in Nov', () => BT.paidFromFundsCash(f, '2026-11'), 1200);
+    sameAs('Month summary (income, accrued, cash flow, unallocated) is the same', () => BT.monthSummary(f, '2026-11'));
+    sameAs('Fund periods: paying the event closes the period', () => { const p = BT.fundPeriods(f, f.GoalsFunds[2]); return [p.history.length, p.history[0] && p.history[0].paid, p.current.contributed]; }, [1, 1200, 0]);
+    sameAs('Goal progress and contributions per month', () => [BT.goalProgress(f, f.GoalsFunds[1]), BT.goalContributionsIn(f, '2026-11')]);
+    // 6. Income: frequency, "variable" "Yes", "active" "No", irregular income by source
+    sameAs('Income of the month (frequency, variable "Yes", irregular payments)', () => BT.monthIncome(f, '2026-11'));
+    { const g = JSON.parse(JSON.stringify(f)); g.Income[1].active = 'No'; sameAs('Income source with active "No" is left out', () => BT.monthIncome(g, '2026-11').items.map(i => i.source)); }
+    // 7. Month close: "sin capturar" is the stored value in both languages
+    sameAs('Month close stores "sin capturar" for an empty card balance', () => { const s = BT.buildSnapshot(f, '2026-11', { card_amex: 9653 }); delete s.closed_at; return [s.cards.map(c => [c.id, c.statement_balance]), s.cash_flow, s.unallocated]; });
+    // 8. Simulators
+    sameAs('Card payment simulator gives the same numbers and status (only the note text is translated)', () => { const r = BT.simulateCardPayment(Object.assign({}, f.Cards[1], { statement_balance: 9653, minimum_payment: 600, no_interest_payment: 9653, apr: 62.5 }), 1000, '2026-12-01'); delete r.note; return r; });
+    sameAs('Purchase simulator from the goal "Carro" by its id', () => { const r = BT.simulatePurchase(f, { price: 150000, date: '2026-12-01', method: 'contado', source: 'meta', goal_id: 'gc' }); return [r.status, r.goalName, r.goalBefore, r.goalAfter]; });
+    // 9. Advice rules (texts change with the language; the rules that fire do not)
+    { const r = both(() => BT.advice(f, '2026-11', '2026-11-20').map(a => a.level)); ok(G21, 'Advice: the same rules fire in both languages (es = en)', r.same && r.v.length > 0, r.es); }
+
+    // 10. Purchase simulator: which goal is preselected (by id, then by the name the user wrote)
+    const goals = f.GoalsFunds.filter(g => g.type !== 'recurring');
+    sameAs('Preselected goal: "Carro" (name as the user wrote it) when nothing was chosen before', () => BT.pickPurchaseGoal(goals, null).id, 'gc');
+    sameAs('Preselected goal: the one chosen last time, by id, even if it is not a car', () => BT.pickPurchaseGoal(goals, 'gv').id, 'gv');
+    sameAs('Preselected goal: renaming the goal keeps it (id, not text)', () => BT.pickPurchaseGoal([{ id: 'gc', name: 'Mi coche nuevo 2027' }, { id: 'gv', name: 'Vacaciones' }].reverse(), 'gc').id, 'gc');
+    sameAs('Preselected goal: car words written by the user (Car, Coche, Auto, Automóvil) in any interface language', () => ['Car', 'Meta: coche', 'AUTO familiar', 'Automóvil', 'Carro'].map(n => BT.pickPurchaseGoal([{ id: 'x', name: 'Viaje' }, { id: 'y', name: n }], null).id), ['y', 'y', 'y', 'y', 'y']);
+    sameAs('Preselected goal: words that only contain "car" are not a car (Oscar, Cargador, Tarjeta)', () => ['Oscar', 'Cargador', 'Escarabajo', 'Tarjetas'].map(n => BT.pickPurchaseGoal([{ id: 'x', name: 'Viaje' }, { id: 'y', name: n }], null).id), ['x', 'x', 'x', 'x']);
+    sameAs('Preselected goal: a saved id that no longer exists falls back to "Carro"', () => BT.pickPurchaseGoal(goals, 'deleted').id, 'gc');
+    check(G21, 'Fixture not changed by any rule', JSON.stringify(f) === fBefore, true);
+
+    // 11. In the app, in English: forms save stored values, not labels; the goal "Carro" is preselected and the choice is kept by id
+    St.data = JSON.parse(fBefore); St.dirty = {}; St.persist();
+    win.localStorage.removeItem('bt.test.buyGoalId');
+    const openBuy = async () => { win.location.hash = '#sims'; await tick(); doc.querySelector('[data-simopen="buy"]').click(); await tick(); };
+    const picked = {};
+    for (const lang of ['es', 'en']) {
+      BT.setLang(lang, true); win.localStorage.removeItem('bt.test.buyGoalId'); await openBuy();
+      picked[lang] = [doc.querySelector('#buyGoal').value, doc.querySelector('#buyGoal').selectedOptions[0].textContent];
+      doc.querySelector('#dlg').close();
+    }
+    check(G21, 'App: "Pagar desde una meta" preselects "Carro" in Español and in English', picked, { es: ['gc', 'Carro'], en: ['gc', 'Carro'] });
+    BT.setLang('en', true); await openBuy();
+    const gs = doc.querySelector('#buyGoal'); gs.value = 'gv'; gs.dispatchEvent(new win.Event('change', { bubbles: true })); await tick();
+    doc.querySelector('#dlg').close();
+    const savedGoal = win.localStorage.getItem('bt.test.buyGoalId');
+    BT.setLang('es', true); await openBuy();
+    check(G21, 'App: the chosen goal is remembered by id (bt.test.buyGoalId) and kept after switching language', [savedGoal, doc.querySelector('#buyGoal').value], ['"gv"', 'gv']);
+    doc.querySelector('#dlg').close();
+    BT.setLang('en', true);
+    win.location.hash = '#add'; await tick();
+    const form = doc.querySelector('#expForm');
+    form.querySelector('input[name=amount]').value = '123.45';
+    form.querySelector('input[name=date]').value = '2026-11-21';
+    form.querySelector('select[name=category]').value = 'Pagos de Tarjeta';
+    const pm = form.querySelector('select[name=payment_method]'); pm.value = 'Debit Card'; pm.dispatchEvent(new win.Event('change', { bubbles: true }));
+    form.querySelector('input[name=description]').value = 'i18n-check';
+    doc.querySelector('#essSeg [data-v="No"]').click();
+    doc.querySelector('#stSeg [data-v="Counted"]').click();
+    form.querySelector('button[type=submit]').click(); await tick();
+    const saved = St.data.Expenses.find(e => e.description === 'i18n-check');
+    check(G21, 'App in English: a new expense is saved with the stored values (category, "Debit Card", "No", "Counted")', saved && [saved.category, saved.payment_method, saved.essential, saved.status], ['Pagos de Tarjeta', 'Debit Card', 'No', 'Counted']);
+    check(G21, 'App in English: that card payment stays out of cash flow (same total as before)', BT.cashFlowTotal(St.data, '2026-11'), 2250);
+    check(G21, 'App in English: option values are the stored values, only the labels change', [...doc.querySelectorAll('select[name=payment_method] option')].map(o => o.value), ['Debit Card', 'Cash', 'Bank Transfer', 'Credit Card']);
+
+    win.fetch = keep.fetch; St.data = keep.data; St.dirty = keep.dirty; St.persist();
+    if (keep.lang === null) win.localStorage.removeItem('bt.test.lang'); else win.localStorage.setItem('bt.test.lang', keep.lang);
+    if (keep.goal === null) win.localStorage.removeItem('bt.test.buyGoalId'); else win.localStorage.setItem('bt.test.buyGoalId', keep.goal);
+    BT.setLang('es', false); win.location.hash = '#dashboard'; await tick(); BT.render();
+  }
+
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
   const G13 = 'Sync safety: new tab only';
   const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;

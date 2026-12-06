@@ -2553,10 +2553,17 @@ function purchaseResultsHtml(res){
     </div>`).join('')}</div>`;
   return h;
 }
+/** Goal preselected in "Pagar desde una meta". 1) The goal chosen last time, by its id (a fixed identifier that does not
+    change if the goal is renamed or the language changes; kept on this device only). 2) The first goal whose stored name,
+    as the user wrote it, is a car word (carro, coche, auto, automóvil, car), whatever the interface language. 3) The first goal. */
+const CAR_WORDS = /(^|[^a-z0-9áéíóúüñ])(carro|coche|auto|autom[oó]vil|car)(?![a-z0-9áéíóúüñ])/i;
+function pickPurchaseGoal(goals, savedId){
+  return goals.find(g => savedId && g.id === savedId) || goals.find(g => CAR_WORDS.test(String(g.name || ''))) || goals[0] || null;
+}
 function openPurchaseSimulator(){
   const d = D(), dlg = $('#dlg'), form = $('#dlgForm');
   const goals = (d.GoalsFunds||[]).filter(g => g.type !== 'recurring');
-  const carGoal = goals.find(g => /carro|auto|coche|car/i.test(g.name)) || goals[0];
+  const carGoal = pickPurchaseGoal(goals, LS.get('buyGoalId', null));
   form.innerHTML = `<h2>${t('buy.title')}</h2>
     <p class="muted small" style="margin-top:0">${t('buy.intro')}</p>
     <div class="form-grid">
@@ -2591,7 +2598,7 @@ function openPurchaseSimulator(){
       card_id: $('#buyCard').value, cardMode: $('#buyCardMode').value, cardMonths: Number($('#buyCardMonths').value) });
     $('#buyOut').innerHTML = purchaseResultsHtml(res);
   };
-  form.oninput = calc; form.onchange = calc;
+  form.oninput = calc; form.onchange = ev => { if (ev && ev.target && ev.target.id === 'buyGoal' && ev.target.value) LS.set('buyGoalId', ev.target.value); calc(); };
   form.onsubmit = ev => { ev.preventDefault(); calc(); };
   $('#buyClose').onclick = () => dlg.close();
   calc(); dlg.showModal();
@@ -3427,7 +3434,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
-  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
+  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, monthName, monthShort, fmtStamp, parseMoney,
   t, tn, lbl, setLang, getLang: () => LANG, I18N, LANGS, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
