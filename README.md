@@ -8,7 +8,17 @@ This repository contains **code only**. It holds no financial data, exports, bac
 
 ## Navigation
 
-The bottom bar has three buttons on phone and desktop: **Inicio** (Dashboard), **Agregar** (Add Expense) and **Más**. Más opens a two-column menu: Gastos (Expenses), Presupuesto (Budget), Metas y fondos, Ingresos (Income), Tarjetas (Cards), Foto del mes (close a month and compare months), Simuladores (Pago de tarjeta and Simulador de compras) and Respaldo (Backup). Each of these screens has a **‹ Más** button to go back. The Dashboard shows a summary of the month's photo with a link to Foto del mes.
+The bottom bar has three buttons on phone and desktop: **Inicio** (Dashboard), **Agregar** (Add Expense) and **Más** (Home, Add and More in English). Más opens a two-column menu: Gastos (Expenses), Presupuesto (Budget), Metas y fondos, Ingresos (Income), Tarjetas (Cards), Foto del mes (close a month and compare months), Simuladores (Pago de tarjeta and Simulador de compras) and Respaldo (Backup). Each of these screens has a **‹ Más** button to go back. The Dashboard shows a summary of the month's photo with a link to Foto del mes.
+
+## Language (Español / English)
+
+Más → **Preferencias** → **Idioma** switches the whole interface between Español and English. The app redraws in the new language right away, without reloading.
+
+- **Default:** Español.
+- **Where it is saved:** only on this device, in `localStorage` (key `bt.lang`). It is a display preference: it is not written to the Google Sheet, and it does not count as a pending change.
+- **Dates and months:** they follow the language. In Español a date reads "5 dic 2026" and a month "diciembre de 2026"; in English "Dec 5, 2026" and "December 2026". Amounts stay in pesos with the same format in both languages, for example "$1,234.56". The app shows no day-of-week names today; if it ever does, they will follow the language through the same formatter. The browser draws date pickers in the device's own language.
+- **What does not change:** everything you wrote or stored stays exactly as it is in the sheet: categories, card names, goals and funds, income sources, notes, and the stored values of fields such as the payment method (`Debit Card`, `Credit Card`…), frequency, `Yes`/`No` and `Counted`/`Excluded`. Only the labels shown for them are translated. The sheet name and its tab and column names never change, so the Respaldo screen shows the tab names (`Expenses`, `Cards`…) as they appear in the sheet.
+- **Where the text lives:** every visible string is in one dictionary in `index.html` (`const I18N = { es: {…}, en: {…} }`, between the `I18N:BEGIN` and `I18N:END` markers), with the same keys in both languages. The code uses `t('key')`, `tn('key', n)` for singular and plural, and `lbl(group, value)` for labels of stored values. To add a text, add its key to **both** `es` and `en`; the tests fail if a key is missing in either language or if the code uses a key that doesn't exist.
 
 ## How it works
 
@@ -90,6 +100,7 @@ Open `tests.html` (for example https://dariomr98.github.io/budget-tracker/tests.
 - The required card examples (Bancomer Oct 2/Oct 4; Amex Oct 23/Oct 24/Nov 24).
 - A cutoff on the 31st in short months, December → January, February (including leap years), and recalculation after a card change.
 - MXN and es-MX formatting, and income schedules for every frequency.
+- Language: the same keys in Español and English (no empty texts, same `{placeholders}`, plural pairs); every key used in the code exists; Más → Preferencias has the selector, and switching redraws without reloading (bottom bar, Más, Dashboard); the preference is saved in `localStorage` only (no Google calls, nothing pending, data unchanged); categories, card names, goals and notes stay as written; dates, months and money in both languages ("5 dic 2026" / "Dec 5, 2026", "$1,234.56"); unknown languages fall back to Español.
 - Accrued spending, cash flow, unallocated cash, savings rate, the essential split and 3-month averages.
 - Budget colour thresholds, advice rules, sheet row mapping and CSV round trip.
 - Simulador de compras: lavadora $12,000 at 6 MSI = $2,000 a month, contado from Meta de carro (no unallocated drop, goal progress goes down, warning when the goal falls short), MSI cents adjustment, carro financing ($300,000, $60,000 down, 48 months, 12% → $6,320.12 and $6,320.14 the last one, $63,365.78 interest, IVA $10,138.53, $373,504.31 total), card with the card's rate, contado, side-by-side comparison, Gastos unchanged and no writes.

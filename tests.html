@@ -181,13 +181,13 @@ async function run(BT, win){
   // ---- Advice
   const G9 = 'Advice (rule-based)';
   const adv = BT.advice(d, '2026-11', '2026-11-25').map(a => a.text);
-  ok(G9, 'Flags Supermercado over plan', adv.some(t => t.startsWith('Supermercado is over plan by $100.00')), adv.find(t=>t.startsWith('Supermercado')));
-  ok(G9, 'Flags Transporte near plan (95%)', adv.some(t => t.startsWith('Transporte is at 95% of plan')), adv.find(t=>t.startsWith('Transporte')));
-  ok(G9, 'Expected Amex payment next month by cash_date', adv.some(t => t.includes('Expected Amex payment on 12 de diciembre: $500.00 (window 11–13)')), adv.find(t=>t.includes('Amex')));
-  ok(G9, 'Expected Bancomer payment next month', adv.some(t => t.includes('Expected Bancomer payment on 23 de diciembre: $700.00')), adv.find(t=>t.includes('Bancomer')));
-  ok(G9, 'Compares next month income vs expected cash flow', adv.some(t => t.startsWith('Next month (diciembre de 2026): income $45,000.00')), adv.find(t=>t.startsWith('Next month')));
-  ok(G9, 'Mentions bank fees', adv.some(t => t.includes('$50.00 in bank fees')));
-  ok(G9, 'Pace line present', adv.some(t => t.startsWith('Overall pace')), adv.find(t=>t.startsWith('Overall')));
+  ok(G9, 'Flags Supermercado over plan', adv.some(t => t.startsWith('Supermercado va $100.00 arriba del plan')), adv.find(t=>t.startsWith('Supermercado')));
+  ok(G9, 'Flags Transporte near plan (95%)', adv.some(t => t.startsWith('Transporte va en 95% del plan')), adv.find(t=>t.startsWith('Transporte')));
+  ok(G9, 'Expected Amex payment next month by cash_date', adv.some(t => t.includes('Pago esperado de Amex el 12 de diciembre: $500.00 (ventana 11–13)')), adv.find(t=>t.includes('Amex')));
+  ok(G9, 'Expected Bancomer payment next month', adv.some(t => t.includes('Pago esperado de Bancomer el 23 de diciembre: $700.00')), adv.find(t=>t.includes('Bancomer')));
+  ok(G9, 'Compares next month income vs expected cash flow', adv.some(t => t.startsWith('Mes siguiente (diciembre de 2026): ingreso $45,000.00')), adv.find(t=>t.startsWith('Mes siguiente')));
+  ok(G9, 'Mentions bank fees', adv.some(t => t.includes('$50.00 en comisiones bancarias')));
+  ok(G9, 'Pace line present', adv.some(t => t.startsWith('Ritmo general')), adv.find(t=>t.startsWith('Ritmo general')));
 
   // ---- Sheet rows & CSV backup
   const G10 = 'Sheet rows & CSV backup';
@@ -262,7 +262,7 @@ async function run(BT, win){
   St.data = dd; St.dirty = {};
   win.location.hash = '#dashboard'; BT.render();
   const txtCur = doc.querySelector('#main').textContent;
-  ok(G12, 'Dashboard (current month): Income tile shows $1,234.56', /Income\$1,234\.56/.test(txtCur.replace(/\s+/g,'')), txtCur.match(/Income\s*\$[\d,.]+/)?.[0]);
+  ok(G12, 'Dashboard (current month): Income tile shows $1,234.56', /Ingreso\$1,234\.56/.test(txtCur.replace(/\s+/g,'')), txtCur.match(/Ingreso\s*\$[\d,.]+/)?.[0]);
   ok(G12, 'Dashboard (current month): listed as irregular, previous month record absent', txtCur.includes('Paulette Comisiones') && txtCur.includes('irregular') && !txtCur.includes('Venta garage'));
   doc.querySelector('[data-mprev="dash"]').click();
   const txtPrev = doc.querySelector('#main').textContent;
@@ -511,7 +511,7 @@ async function run(BT, win){
     await go('#dashboard');
     const navs = [...doc.querySelectorAll('#nav a')];
     check(G17, 'Bottom bar has three buttons: Inicio, Agregar, Más', navs.map(a => [a.textContent.trim(), a.getAttribute('href')]), [['Inicio','#dashboard'],['Agregar','#add'],['Más','#more']]);
-    ok(G17, 'Inicio is the Dashboard (tiles in the same order)', [...doc.querySelectorAll('#main .tiles .tile .k')].map(k=>k.textContent.trim()).join('|') === 'Income|Accrued spending|Cash flow|Unallocated cash|Ahorro planeado' && doc.querySelector('#nav a[aria-current=page]').textContent.trim() === 'Inicio');
+    ok(G17, 'Inicio is the Dashboard (tiles in the same order)', [...doc.querySelectorAll('#main .tiles .tile .k')].map(k=>k.textContent.trim()).join('|') === 'Ingreso|Gasto devengado|Flujo de caja|Dinero no asignado|Ahorro planeado' && doc.querySelector('#nav a[aria-current=page]').textContent.trim() === 'Inicio');
     doc.querySelector('#nav a[href="#add"]').click(); await tick();
     ok(G17, 'Agregar opens the expense form', routeNow() === 'add' && !!doc.querySelector('#expForm'));
     doc.querySelector('#nav a[href="#more"]').click(); await tick();
@@ -712,6 +712,70 @@ async function run(BT, win){
     check(G19, 'Writes nothing: Gastos unchanged, no sheet calls, no pending sync, same data, same localStorage',
       [JSON.stringify(St.data.Expenses) === expBefore, calls, St.pending(), JSON.stringify(St.data) === dataBefore, lsAfter === lsBefore, dlg.open], [true, 0, 0, true, true, false]);
     win.fetch = keep.fetch; St.data = keep.data; St.dirty = keep.dirty; St.persist(); win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 40)); BT.render();
+  }
+
+  // ---- Idioma (language selector: interface text only)
+  const G20 = 'Idioma';
+  {
+    const doc = win.document, St = BT.Store, I = BT.I18N;
+    const keep = { data: St.data, dirty: St.dirty, fetch: win.fetch, lang: win.localStorage.getItem('bt.test.lang') };
+    const tick = () => new Promise(r => setTimeout(r, 40));
+    const go = async h => { win.location.hash = h; await tick(); };
+    const esK = Object.keys(I.es).sort(), enK = Object.keys(I.en).sort();
+    check(G20, 'Same keys in Español and English', [esK.length > 300, esK.filter(k => !(k in I.en)), enK.filter(k => !(k in I.es))], [true, [], []]);
+    check(G20, 'No empty texts in either language', [...esK.filter(k => !String(I.es[k]).trim()), ...enK.filter(k => !String(I.en[k]).trim())], []);
+    const ph = v => (String(v).match(/\{\w+\}/g) || []).sort().join(',');
+    check(G20, 'Same {placeholders} in both languages', esK.filter(k => ph(I.es[k]) !== ph(I.en[k])), []);
+    check(G20, 'Plural keys come in pairs (.one / .other)', esK.filter(k => /\.(one|other)$/.test(k) && !((k.replace(/\.(one|other)$/, '.one') in I.es) && (k.replace(/\.(one|other)$/, '.other') in I.es))), []);
+    const src = await (await fetch('index.html', { cache: 'no-store' })).text();
+    const code = src.slice(0, src.indexOf('/* I18N:BEGIN */')) + src.slice(src.indexOf('/* I18N:END */'));
+    const usedT = [...new Set([...code.matchAll(/\bt\('([^']+)'\s*[,)]/g)].map(m => m[1]))];
+    const usedTn = [...new Set([...code.matchAll(/\btn\('([^']+)'/g)].map(m => m[1]))];
+    check(G20, 'Every key used in the code exists in the dictionary', [usedT.length > 300, usedT.filter(k => !(k in I.es)), usedTn.filter(k => !((k + '.one') in I.es && (k + '.other') in I.es))], [true, [], []]);
+    const shown = [['pm', ['Debit Card','Credit Card','Cash','Bank Transfer']], ['freq', ['Semi-Monthly','Monthly','Weekly','Bi-Weekly','Quarterly','Annually']], ['itype', ['Employment','Self-Employed','Other']],
+      ['kind', ['Expense','CardPayment','BankFee','Transfer','Savings']], ['gfreq', ['mensual','bimestral','anual']], ['gfreqCap', ['mensual','bimestral','anual']], ['yn', ['Yes','No']], ['status', ['Counted','Excluded']]];
+    check(G20, 'Every stored value shown in a list has a label in both languages', shown.flatMap(([g, vs]) => vs.map(v => g + '.' + v.replace(/[^A-Za-z0-9]/g, ''))).filter(k => !(k in I.es) || !(k in I.en)), []);
+    check(G20, 'Default language is Español', [keep.lang === null ? BT.getLang() : 'es', doc.documentElement.lang === BT.getLang()], ['es', true]);
+
+    const d0 = BT.defaultData();
+    d0.GoalsFunds = [ BT.normalizeRow('GoalsFunds', { id:'gL', type:'goal', name:'Viaje a Mérida', target_amount:1000, target_date:'2030-01-01', notes:'nota mía' }) ];
+    Object.assign(d0.Cards[0], { name:'Bancomer Oro' });
+    St.data = d0; St.dirty = {}; St.persist();
+    const dataBefore = JSON.stringify(St.data);
+    let calls = 0; win.fetch = async () => { calls++; return new Response('{}'); };
+    win.__noReload = 'still here';
+    await go('#more');
+    const sel = doc.querySelector('#prefsCard #langSelect');
+    check(G20, 'Más has a Preferencias card with the language selector', [!!sel, sel && [...sel.options].map(o => [o.value, o.textContent]), sel && sel.value], [true, [['es','Español'],['en','English']], 'es']);
+    sel.value = 'en'; sel.dispatchEvent(new win.Event('change', { bubbles: true })); await tick();
+    const navTxt = () => [...doc.querySelectorAll('#nav a')].map(a => a.textContent.trim()).join('|');
+    ok(G20, 'Switching to English redraws without reloading', win.__noReload === 'still here' && BT.getLang() === 'en' && doc.documentElement.lang === 'en' && navTxt() === 'Home|Add|More' && doc.querySelector('#main h2').textContent.trim() === 'More' && doc.querySelector('#langSelect').value === 'en', navTxt());
+    ok(G20, 'English: Más items and preferences are in English', [...doc.querySelectorAll('#moreGrid a span')].map(e => e.textContent).join('|') === 'Expenses|Budget|Goals and funds|Income|Cards|Month snapshot|Simulators|Backup' && /Language/.test(doc.querySelector('#prefsCard').textContent));
+    await go('#dashboard');
+    ok(G20, 'English: Dashboard tiles in English', [...doc.querySelectorAll('#main .tiles .tile .k')].map(k => k.textContent.trim()).join('|') === 'Income|Accrued spending|Cash flow|Unallocated cash|Planned savings');
+    check(G20, 'Preference saved in localStorage (bt.test.lang = "en")', win.localStorage.getItem('bt.test.lang'), '"en"');
+    check(G20, 'Preference is not saved in the sheet: no Google calls, nothing pending, data unchanged', [calls, St.pending(), JSON.stringify(St.data) === dataBefore, 'lang' in St.data], [0, 0, true, false]);
+    await go('#add');
+    ok(G20, 'English: categories keep the names the user wrote', [...doc.querySelectorAll('[data-cat-pick]')].some(b => b.textContent.includes('Supermercado')) && /Add expense/.test(doc.querySelector('#main').textContent));
+    await go('#goals');
+    ok(G20, 'English: goal names and notes stay as written', /Viaje a Mérida/.test(doc.querySelector('#goals').textContent) && /New goal/.test(doc.querySelector('#goals').textContent));
+    await go('#cards');
+    ok(G20, 'English: card names stay as written', /Bancomer Oro/.test(doc.querySelector('#main').textContent) && /Statement balance/.test(doc.querySelector('#main').textContent));
+    await go('#log');
+    ok(G20, 'English: payment method labels are translated, stored values are not', [...doc.querySelectorAll('select[name=method] option')].map(o => o.value + '=' + o.textContent).join('|') === '=All|Debit Card=Debit Card|Cash=Cash|Bank Transfer=Bank Transfer|Credit Card=Credit Card');
+    check(G20, 'English: dates "Dec 5, 2026", months and money "$1,234.56"', [BT.fmtDate('2026-12-05'), BT.monthName('2026-12'), BT.monthShort('2026-01'), BT.dayMonth('2026-12-12'), BT.money(1234.56), BT.money(-1234.56)],
+      ['Dec 5, 2026', 'December 2026', 'Jan', 'December 12', '$1,234.56', '-$1,234.56']);
+    check(G20, 'English: plural texts', [BT.tn('inc.payments', 1), BT.tn('inc.payments', 3)], ['1 payment', '3 payments']);
+    BT.setLang('es', true); await tick();
+    check(G20, 'Español: dates "5 dic 2026", months and money "$1,234.56"', [BT.fmtDate('2026-12-05'), BT.monthName('2026-12'), BT.monthShort('2026-01'), BT.dayMonth('2026-12-12'), BT.money(1234.56), BT.money(-1234.56)],
+      ['5 dic 2026', 'diciembre de 2026', 'ene', '12 de diciembre', '$1,234.56', '-$1,234.56']);
+    check(G20, 'Español: plural texts', [BT.tn('inc.payments', 1), BT.tn('inc.payments', 3)], ['1 pago', '3 pagos']);
+    ok(G20, 'Switching back to Español redraws in Spanish', navTxt() === 'Inicio|Agregar|Más' && doc.documentElement.lang === 'es' && win.localStorage.getItem('bt.test.lang') === '"es"' && /Gastos/.test(doc.querySelector('#main h2').textContent));
+    check(G20, 'Unknown language falls back to Español', (BT.setLang('fr', false), BT.getLang()), 'es');
+    check(G20, 'Missing key shows the key itself (never breaks)', BT.t('no.such.key'), 'no.such.key');
+    win.fetch = keep.fetch; St.data = keep.data; St.dirty = keep.dirty; St.persist();
+    if (keep.lang === null) win.localStorage.removeItem('bt.test.lang'); else win.localStorage.setItem('bt.test.lang', keep.lang);
+    BT.setLang('es', false); delete win.__noReload; win.location.hash = '#dashboard'; await tick(); BT.render();
   }
 
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
