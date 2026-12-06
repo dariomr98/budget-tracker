@@ -1,5 +1,5 @@
 /* Auren service worker: caches the app shell only. Never caches Google API traffic or user data. */
-const CACHE = 'budget-tracker-v12';
+const CACHE = 'budget-tracker-v13';
 const SHELL = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

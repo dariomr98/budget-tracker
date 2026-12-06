@@ -537,7 +537,7 @@ async function run(BT, win){
     await go('#dashboard');
     ok(G17, 'No "‹ Más" button on Inicio', doc.querySelector('#backbar').classList.contains('hidden'));
     await go('#sims');
-    ok(G17, 'Simuladores says "Próximamente"', /Próximamente/.test(doc.querySelector('#main').textContent));
+    ok(G17, 'Simuladores shows its two accesses: Pago de tarjeta and Compra grande', [...doc.querySelectorAll('#main [data-simopen]')].map(b => b.querySelector('span').textContent).join('|') === 'Pago de tarjeta|Compra grande');
     await go('#budget');
     ok(G17, 'Budget no longer shows Metas y fondos (nor the comparison)', !doc.querySelector('#main #goals') && !doc.querySelector('#main #compare') && !/Metas y fondos/.test(doc.querySelector('#main').textContent));
     await go('#dashboard');
@@ -608,6 +608,92 @@ async function run(BT, win){
     check(G18, 'Unallocated cash and every summary figure unchanged', JSON.stringify(BT.monthSummary(St.data, cm)), sumBefore);
     const lsAfter = JSON.stringify(Object.keys(win.localStorage).sort().map(k => [k, win.localStorage.getItem(k)]));
     check(G18, 'Writes nothing: no sheet calls, no pending sync, same data, same localStorage', [calls, St.pending(), JSON.stringify(St.data) === dataBefore, lsAfter === lsBefore, dlg.open], [0, 0, true, true, false]);
+    win.fetch = keep.fetch; St.data = keep.data; St.dirty = keep.dirty; St.persist(); win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 40)); BT.render();
+  }
+
+  // ---- Compra grande (big purchase simulator: calculation only)
+  {
+    const G19 = 'Compra grande';
+    const r2 = v => Math.round(v * 100) / 100;
+    const bd = BT.defaultData(); bd.Income = [ Object.assign({}, salary) ];
+    Object.assign(bd.Cards[1], { last4:'1001', apr:54.15 }); // Amex: cutoff 23, payment day 12
+    bd.GoalsFunds = [ BT.normalizeRow('GoalsFunds', { id:'g_car', type:'goal', name:'Carro', target_amount:300000, target_date:'2027-12-15' }) ];
+    bd.GoalContributions = [ BT.normalizeRow('GoalContributions', { id:'gc1', goal_id:'g_car', date:'2026-10-01', amount:200000, paid_from:'no' }),
+                             BT.normalizeRow('GoalContributions', { id:'gc2', goal_id:'g_car', date:'2026-11-01', amount:150000, paid_from:'no' }) ];
+    const before = JSON.stringify(bd), unDec = BT.monthSummary(bd, '2026-12').unallocated;
+    check(G19, 'Selector types: Carro only for now', BT.BIG_TYPES, [['carro','Carro']]);
+    // Contado desde la meta
+    const cm1 = BT.simulateBigPurchase(bd, { type:'carro', price:300000, date:'2026-12-05', method:'contado', source:'meta', goal_id:'g_car' });
+    check(G19, 'Contado from the goal: unallocated cash does not change; $350,000 − $300,000 = $50,000 left in the goal',
+      [cm1.unallocatedChanges, cm1.goalBefore, cm1.goalAfter, cm1.fits[0].fromGoal, cm1.fits[0].goalCovers, cm1.outflows[0].date], [[], 350000, 50000, true, true, '2026-12-05']);
+    check(G19, 'Contado from the goal: Dashboard unallocated cash of December is the same', BT.monthSummary(bd, '2026-12').unallocated, unDec);
+    // Contado desde dinero libre
+    const cl = BT.simulateBigPurchase(bd, { type:'carro', price:300000, date:'2026-12-05', method:'contado', source:'libre' });
+    check(G19, 'Contado from free money: −$300,000 in December (month of purchase), money leaves on the purchase date',
+      [cl.unallocatedChanges, cl.outflows[0].date, cl.totalCost, cl.fits[0].unallocated, cl.fits[0].after, cl.fits[0].fits], [[{ month:'2026-12', change:-300000 }], '2026-12-05', 300000, unDec, r2(unDec - 300000), unDec >= 300000]);
+    const small = BT.simulateBigPurchase(bd, { price:1000, date:'2026-12-05', method:'contado', source:'libre' });
+    check(G19, 'Fits indicator: $1,000 fits in December', small.fits[0].fits, unDec >= 1000);
+    // Financiamiento: $300,000, $60,000 down, 48 months, 12% → hand calculation
+    check(G19, 'Loan payment: $240,000 × 0.01 ÷ (1 − 1.01^−48) = $6,320.12', BT.loanPayment(240000, 12, 48), 6320.12);
+    const fn = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'financiamiento', down:60000, months:48, apr:12 });
+    check(G19, 'Financing: financed $240,000, payment $6,320.12, interest $6,320.12 × 48 − $240,000 = $63,365.76',
+      [fn.financed, fn.payment, fn.interest], [240000, 6320.12, 63365.76]);
+    check(G19, 'Financing: IVA 16% of interest = $10,138.52, shown apart; total cost $60,000 + $303,365.76 + $10,138.52 = $373,504.28',
+      [fn.iva, fn.totalCost], [10138.52, 373504.28]);
+    check(G19, 'Financing: unallocated cash drops $60,000 in December (down payment), then $6,531.34 a month Jan 2027 – Dec 2030',
+      [fn.unallocatedChanges.length, fn.unallocatedChanges[0], fn.unallocatedChanges[1], fn.unallocatedChanges[48], fn.monthly, fn.firstPayment, fn.lastPayment],
+      [49, { month:'2026-12', change:-60000 }, { month:'2027-01', change:-6531.34 }, { month:'2030-12', change:-6531.34 }, 6531.34, '2027-01-05', '2030-12-05']);
+    const fn0 = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'financiamiento', down:0, months:48, apr:12 });
+    check(G19, 'Financing without down payment: current month (Dec) does not change; first drop is January', [fn0.unallocatedChanges.some(c => c.month === '2026-12'), fn0.unallocatedChanges[0].month], [false, '2027-01']);
+    const fz = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'financiamiento', down:60000, months:48, apr:0 });
+    check(G19, 'Financing at 0%: $5,000 a month, no interest, no IVA', [fz.payment, fz.interest, fz.iva, fz.totalCost], [5000, 0, 0, 300000]);
+    // Tarjeta
+    const tf = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'tarjeta', card_id:'card_amex', payFull:true });
+    const sdA = BT.statementDates('2026-12-05', bd.Cards[1]);
+    check(G19, 'Card paid in full: money leaves on the card payment date (same rule as Cards), no interest',
+      [tf.due, tf.due === sdA.pay, tf.interest, tf.totalCost, tf.unallocatedChanges], ['2027-01-12', true, 0, 300000, [{ month:'2027-01', change:-300000 }]]);
+    const ts = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'tarjeta', card_id:'card_amex', payFull:false, payAmount:100000 });
+    const same = BT.simulateCardPayment({ id:'card_amex', statement_balance:300000, no_interest_payment:300000, minimum_payment:'', apr:54.15, due_date:'2027-02-12', payment_day:12 }, 100000, '2027-01-12');
+    check(G19, 'Card with balance: same calculation as the card payment simulator (interest, IVA, total)',
+      [ts.remaining, ts.sim.days, ts.interest, ts.iva, ts.sim.interestTotal], [same.remaining, same.days, same.interest, same.iva, same.interestTotal]);
+    check(G19, 'Card with balance: $200,000 × 54.15% ÷ 365 × 31 days = $9,198.08; IVA $1,471.69; total $10,669.77',
+      [ts.sim.days, ts.interest, ts.iva, ts.sim.interestTotal, ts.totalCost], [31, 9198.08, 1471.69, 10669.77, r2(300000 + 10669.77)]);
+    check(G19, 'Card with balance: pays $100,000 in January, the rest + interest in February',
+      [ts.unallocatedChanges], [[{ month:'2027-01', change:-100000 }, { month:'2027-02', change:-210669.77 }]]);
+    const tn = BT.simulateBigPurchase(bd, { price:300000, date:'2026-12-05', method:'tarjeta', card_id:'card_bancomer', payFull:false, payAmount:100000 });
+    check(G19, 'Card with balance and no rate → "sin tasa", total cost not estimated', [tn.interestStatus, tn.totalCost], ['sin tasa', null]);
+    check(G19, 'Pure: the data passed in is not changed', JSON.stringify(bd), before);
+
+    // UI: Simuladores → Compra grande panel; writes nothing
+    const doc = win.document, St = BT.Store, keep = { data: St.data, dirty: St.dirty, fetch: win.fetch };
+    St.data = JSON.parse(before); St.dirty = {}; St.persist();
+    const lsBefore = JSON.stringify(Object.keys(win.localStorage).sort().map(k => [k, win.localStorage.getItem(k)]));
+    const dataBefore = JSON.stringify(St.data);
+    let calls = 0; win.fetch = async () => { calls++; return new Response('{}'); };
+    win.location.hash = '#sims'; await new Promise(r => setTimeout(r, 40)); BT.render();
+    const dlg = doc.querySelector('#dlg');
+    doc.querySelector('[data-simopen="card"]').click();
+    ok(G19, 'Simuladores → Pago de tarjeta opens the card payment simulator', dlg.open && !!doc.querySelector('#simCard'));
+    doc.querySelector('#simClose').click();
+    doc.querySelector('[data-simopen="big"]').click();
+    ok(G19, 'Simuladores → Compra grande opens the panel with type Carro and today as the date', dlg.open && doc.querySelector('#bpType').value === 'carro' && doc.querySelector('#bpDate').value === (() => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth()+1).padStart(2,'0')}-${String(n.getDate()).padStart(2,'0')}`; })());
+    const set = (id, v) => { const el = doc.querySelector(id); el.value = v; el.dispatchEvent(new win.Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles:true })); };
+    const out = () => [...doc.querySelectorAll('#bpOut .simrow')].map(r => [...r.querySelectorAll('.hd > *, p')].map(x => x.textContent.replace(/\s+/g,' ').trim()).join(' ')).join(' ');
+    set('#bpDate', '2026-12-05'); set('#bpPrice', '300,000');
+    ok(G19, 'Panel: contado from the goal → "Queda en Carro $50,000.00" and unallocated "No cambia"', /Queda en Carro \$50,000\.00/.test(out()) && /Dinero no asignado No cambia/.test(out()), out());
+    set('#bpSource', 'libre');
+    ok(G19, 'Panel: contado from free money → drops in December', /Dinero no asignado de Diciembre de 2026 −\$300,000\.00/.test(out()), out());
+    set('#bpMethod', 'financiamiento'); set('#bpDown', '60,000'); set('#bpMonths', '48'); set('#bpApr', '12');
+    ok(G19, 'Panel: financing shows payment, interest, IVA apart and total cost', /Mensualidad \$6,320\.12/.test(out()) && /Total de intereses \$63,365\.76/.test(out()) && /IVA de intereses \(16%\) \$10,138\.52/.test(out()) && /Costo total \$373,504\.28/.test(out()) && /Baja cada mes el dinero no asignado −\$6,531\.34/.test(out()), out());
+    ok(G19, 'Panel: financing hides the contado and card fields', doc.querySelector('[data-bp="contado"]').hidden && doc.querySelector('[data-bp="tarjeta"]').hidden && !doc.querySelector('[data-bp="financiamiento"]').hidden);
+    set('#bpMethod', 'tarjeta'); set('#bpCard', 'card_amex');
+    ok(G19, 'Panel: card paid in full → money leaves on 12 ene 2027, no interest', /El dinero sale 12 ene 2027/.test(out()) && /Intereses \$0\.00/.test(out()), out());
+    set('#bpPayFull', 'saldo'); set('#bpPayAmount', '100,000');
+    ok(G19, 'Panel: card with balance → interest, IVA and total like the card simulator', /Interés antes de IVA \$9,198\.08/.test(out()) && /IVA \(16%\) \$1,471\.69/.test(out()) && /Total estimado de interés \$10,669\.77 estimado/.test(out()), out());
+    ok(G19, 'Panel: summary shows price, total cost and fits indicator', /Precio \$300,000\.00/.test(out()) && /Costo total \$310,669\.77/.test(out()) && /¿Cabe en /.test(out()), out().slice(0, 400));
+    doc.querySelector('#bpClose').click();
+    const lsAfter = JSON.stringify(Object.keys(win.localStorage).sort().map(k => [k, win.localStorage.getItem(k)]));
+    check(G19, 'Writes nothing: no sheet calls, no pending sync, same data, same localStorage', [calls, St.pending(), JSON.stringify(St.data) === dataBefore, lsAfter === lsBefore, dlg.open], [0, 0, true, true, false]);
     win.fetch = keep.fetch; St.data = keep.data; St.dirty = keep.dirty; St.persist(); win.location.hash = '#dashboard'; await new Promise(r => setTimeout(r, 40)); BT.render();
   }
 
