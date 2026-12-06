@@ -308,11 +308,11 @@ const TABLES = {
   MonthSnapshots: ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards'], // added later: one frozen "Foto del mes" per closed month
   GoalsFunds: ['id','type','name','target_amount','target_date','frequency','event_amount','notes'], // added later: goals (type goal) and recurring funds (type recurring)
   GoalContributions: ['id','goal_id','date','amount','notes','paid_from'], // added later: real contributions (paid_from "no") and expenses paid from a goal/fund (paid_from "sí", id = "pf_" + expense id)
-  CardPayments: ['id','card_id','date','amount','statement_close','statement_balance','notes'] // added later: payments made to a card before its due date (not spending; they move the cash date of the purchases they cover)
+  CardPayments: ['id','card_id','date','amount','from_prior','from_month','statement_close','statement_balance','notes'] // added later: payments made to a card before its due date (not spending; they move the cash date of the purchases they cover)
 };
 const TABLE_NAMES = Object.keys(TABLES);
 const NUM_COLS = new Set(['amount','planned','cutoff_day','payment_day','payment_window_days','credit_limit','apr','statement_balance','minimum_payment','no_interest_payment','rows',
-  'income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','target_amount','event_amount']);
+  'income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','target_amount','event_amount','from_prior','from_month']);
 const JSON_COLS = new Set(['actuals','categories','income_items','cards']);
 const PAYMENT_METHODS = ['Debit Card','Cash','Bank Transfer','Credit Card'];
 const INCOME_TYPES = ['Employment','Self-Employed','Other'];
@@ -593,14 +593,21 @@ const I18N = {
     "cp.creditHelp": "El pago es mayor que lo que debes. El excedente queda como saldo a favor y no cuenta como gasto.",
     "cp.delAria": "Borrar pago",
     "cp.deleted": "Pago borrado.",
+    "cp.errPrior": "Desde saldo anterior no puede ser mayor que lo disponible ({x}). No se guardó.",
+    "cp.errSourceNeg": "Revisa el origen del dinero: los montos no pueden ser negativos.",
+    "cp.errSourceSum": "El origen del dinero no cuadra: {a} + {b} = {sum}, y el pago es {total}. No se guardó.",
+    "cp.fromMonth": "Desde {month}",
+    "cp.fromPrior": "Desde saldo anterior",
     "cp.inclPrior": "(incluye {x} no registrado en la app)",
     "cp.intro": "Un pago antes de la fecha límite. No es gasto: no aparece en Gastos. Se aplica a lo que debes, de lo más antiguo a lo más reciente.",
     "cp.list": "Pagos registrados ({n})",
     "cp.listNote": "Los pagos no son gasto. Las compras que cubren salen de tu cuenta en la fecha del pago.",
     "cp.notSpending": "No es gasto. En flujo de caja, lo que cubre sale el {date} en vez de su fecha de pago.",
+    "cp.origin": "Origen: saldo anterior {a} · {month} {b}",
     "cp.owed": "Compras registradas sin pagar a esa fecha: {x}.",
     "cp.paidOn": "pagada el {date}",
     "cp.partPaid": "{x} pagado el {date}",
+    "cp.priorAvail": "Saldo anterior disponible: {x}.",
     "cp.priorHelp": "Incluye {x} del estado de cuenta que no está registrado en la app; sale de tu cuenta en la fecha del pago.",
     "cp.register": "Registrar pago",
     "cp.rowAfter": "A compras después del corte",
@@ -608,13 +615,18 @@ const I18N = {
     "cp.rowStatement": "Al estado de cuenta",
     "cp.saved": "Pago registrado: {x} · {card}.",
     "cp.savedCredit": "Saldo a favor: {x}.",
+    "cp.source": "Origen del dinero",
     "cp.splitHelp.one": "{n} se cubre en parte: la parte pagada sale en la fecha del pago y el resto conserva su fecha.",
     "cp.splitHelp.other": "{n} se cubren en parte: la parte pagada sale en la fecha del pago y el resto conserva su fecha.",
     "cp.stCaptured": "Estado de cuenta capturado (corte {close}): {x}.",
     "cp.stNone": "No hay estado de cuenta capturado para el corte {close}: el pago se aplica solo a compras registradas.",
+    "cp.sumBad": "Suma {sum}, pero el pago es {total}.",
+    "cp.sumOk": "Suma {x}: cuadra con el pago.",
     "cp.toAfter": "después del corte {x}",
     "cp.toCredit": "saldo a favor {x}",
     "cp.toStatement": "Estado de cuenta {x}",
+    "cp.unallocDrop": "Baja tu dinero no asignado de {month}",
+    "cp.unallocDropHelp": "{x} desde saldo anterior va aparte y no lo baja.",
     "csv.noRows": "No se encontraron renglones en el archivo.",
     "csv.notBackup": "No es un respaldo de Auren: la primera columna debe ser \"table\".",
     "dash.accrued": "Gasto devengado",
@@ -637,6 +649,7 @@ const I18N = {
     "dash.feesNote": "Cuentan en el flujo de caja; no cuentan en el gasto devengado ni en los promedios de 3 meses.",
     "dash.feesTitle": "Comisiones bancarias (únicas)",
     "dash.fromFunds": " · {x} pagado desde fondos no se resta otra vez",
+    "dash.fromPrior": " · {x} pagado desde saldo anterior va aparte",
     "dash.inclEstimates": " · incluye estimados",
     "dash.income": "Ingreso",
     "dash.incomeMonth": "Ingreso de este mes",
@@ -834,6 +847,10 @@ const I18N = {
     "prefs.language": "Idioma",
     "prefs.languageHelp": "Cambia solo los textos de la app. Tus categorías, tarjetas, metas y notas se quedan como las escribiste. Se guarda en este dispositivo, no en tu hoja de Google.",
     "prefs.title": "Preferencias",
+    "prior.available": "Disponible: {x} (usado en pagos de tarjeta: {used}).",
+    "prior.help": "Dinero que ya tenías antes del mes de un pago, para pagar tarjetas. Valor inicial {x}. Cada pago \"Desde saldo anterior\" lo reduce. No es gasto ni ingreso, y no baja el dinero no asignado del mes. Se guarda en este dispositivo, no en tu hoja de Google.",
+    "prior.label": "Saldo anterior",
+    "prior.saved": "Saldo anterior: {x}.",
     "sim.roundingNote": "Estimado. El estado de cuenta real puede variar por redondeos.",
     "sim.unallocNote": "Pagar la tarjeta no cambia tu dinero no asignado, porque las compras ya se restan en su fecha de pago. Lo que cambia es tu saldo en el banco y el interés que te cobran.",
     "simp.amount": "Monto que vas a pagar hoy",
@@ -1209,14 +1226,21 @@ const I18N = {
     "cp.creditHelp": "The payment is more than you owe. The extra stays as a credit balance and does not count as spending.",
     "cp.delAria": "Delete payment",
     "cp.deleted": "Payment deleted.",
+    "cp.errPrior": "From previous balance cannot be more than what is available ({x}). Not saved.",
+    "cp.errSourceNeg": "Check where the money comes from: amounts cannot be negative.",
+    "cp.errSourceSum": "The sources do not add up: {a} + {b} = {sum}, and the payment is {total}. Not saved.",
+    "cp.fromMonth": "From {month}",
+    "cp.fromPrior": "From previous balance",
     "cp.inclPrior": "(includes {x} not recorded in the app)",
     "cp.intro": "A payment before the due date. It is not spending: it does not appear in Expenses. It is applied to what you owe, oldest first.",
     "cp.list": "Recorded payments ({n})",
     "cp.listNote": "Payments are not spending. The purchases they cover leave your account on the payment date.",
     "cp.notSpending": "Not spending. In cash flow, what it covers leaves on {date} instead of its due date.",
+    "cp.origin": "Source: previous balance {a} · {month} {b}",
     "cp.owed": "Recorded purchases unpaid on that date: {x}.",
     "cp.paidOn": "paid on {date}",
     "cp.partPaid": "{x} paid on {date}",
+    "cp.priorAvail": "Previous balance available: {x}.",
     "cp.priorHelp": "Includes {x} of the statement that is not recorded in the app; it leaves your account on the payment date.",
     "cp.register": "Record payment",
     "cp.rowAfter": "To purchases after the cutoff",
@@ -1224,13 +1248,18 @@ const I18N = {
     "cp.rowStatement": "To the statement",
     "cp.saved": "Payment recorded: {x} · {card}.",
     "cp.savedCredit": "Credit balance: {x}.",
+    "cp.source": "Where the money comes from",
     "cp.splitHelp.one": "{n} is covered in part: the paid part leaves on the payment date and the rest keeps its date.",
     "cp.splitHelp.other": "{n} are covered in part: the paid part leaves on the payment date and the rest keeps its date.",
     "cp.stCaptured": "Captured statement (cutoff {close}): {x}.",
     "cp.stNone": "No statement captured for the {close} cutoff: the payment applies to recorded purchases only.",
+    "cp.sumBad": "Adds up to {sum}, but the payment is {total}.",
+    "cp.sumOk": "Adds up to {x}: matches the payment.",
     "cp.toAfter": "after the cutoff {x}",
     "cp.toCredit": "credit balance {x}",
     "cp.toStatement": "Statement {x}",
+    "cp.unallocDrop": "Lowers your unallocated cash in {month}",
+    "cp.unallocDropHelp": "{x} from the previous balance is kept apart and does not lower it.",
     "csv.noRows": "No rows found in the file.",
     "csv.notBackup": "Not an Auren backup: the first column must be \"table\".",
     "dash.accrued": "Accrued spending",
@@ -1253,6 +1282,7 @@ const I18N = {
     "dash.feesNote": "Counted in cash flow; excluded from accrued spending and from 3-month averages.",
     "dash.feesTitle": "Bank fees (one-time)",
     "dash.fromFunds": " · {x} paid from funds is not subtracted again",
+    "dash.fromPrior": " · {x} paid from the previous balance is kept apart",
     "dash.inclEstimates": " · includes estimates",
     "dash.income": "Income",
     "dash.incomeMonth": "Income this month",
@@ -1450,6 +1480,10 @@ const I18N = {
     "prefs.language": "Language",
     "prefs.languageHelp": "Changes only the app's text. Your categories, cards, goals and notes stay as you wrote them. Saved on this device, not in your Google Sheet.",
     "prefs.title": "Preferences",
+    "prior.available": "Available: {x} (used for card payments: {used}).",
+    "prior.help": "Money you already had before the month of a payment, for paying cards. Starting value {x}. Each payment \"From previous balance\" lowers it. It is not spending or income, and it does not lower the month's unallocated cash. Saved on this device, not in your Google Sheet.",
+    "prior.label": "Previous balance",
+    "prior.saved": "Previous balance: {x}.",
     "sim.roundingNote": "Estimate. The actual statement may differ because of rounding.",
     "sim.unallocNote": "Paying the card does not change your unallocated cash, because purchases are already subtracted on their payment date. What changes is your bank balance and the interest you are charged.",
     "simp.amount": "Amount you will pay today",
@@ -1768,7 +1802,7 @@ function cardPaymentPlan(d){
   for (const p of pays){
     const card = d.Cards.find(c => c.id === p.card_id);
     let rest = cents(p.amount);
-    const r = { id: p.id, card_id: p.card_id, date: p.date, amount: round2(p.amount), prior: 0, statement: 0, after: 0, excess: 0, purchases: [], statementClose: p.statement_close || '' };
+    const r = { id: p.id, card_id: p.card_id, date: p.date, amount: round2(p.amount), fromPrior: round2(Number(p.from_prior)||0), fromMonth: round2(Number(p.from_month)||0), prior: 0, statement: 0, after: 0, excess: 0, purchases: [], statementClose: p.statement_close || '' };
     // 1) statement balance not recorded in the app
     if (isISO(p.statement_close) && capturedNum(p.statement_balance)){
       const k = p.card_id + '|' + p.statement_close;
@@ -1825,6 +1859,19 @@ function cardUnpaid(d, cardId, from, upToPurchase){
   return round2(d.Expenses.filter(e => counted(e) && e.payment_method === 'Credit Card' && e.card_id === cardId && (!upToPurchase || e.date <= upToPurchase))
     .reduce((t,e) => t + cashPieces(e, plan).filter(pc => !pc.paid && String(pc.date) >= from).reduce((s,pc) => s + pc.amount, 0), 0));
 }
+/* Saldo anterior: money the user already had before the month of a payment (a setting on this device, not income or spending).
+   Each payment says where its money comes from: from_prior (saldo anterior) + from_month (the payment's month) = amount.
+   Only the from_month part lowers that month's unallocated cash; the from_prior part is shown apart and lowers the saldo anterior. */
+const PRIOR_DEFAULT = 4000;
+function priorInitial(){ const v = LS.get('priorBalance', PRIOR_DEFAULT); return (v !== '' && v !== null && isFinite(Number(v)) && Number(v) >= 0) ? round2(v) : PRIOR_DEFAULT; }
+function priorUsed(d){ return round2((d.CardPayments||[]).reduce((t,p) => t + (Number(p.from_prior)||0), 0)); }
+function priorAvailable(d){ return round2(priorInitial() - priorUsed(d)); }
+/** Cash flow of month mk paid from the saldo anterior (given back to unallocated cash once). A part left over as saldo a favor
+    is never cash flow, so at most what the payment applied counts. */
+function paidFromPriorCash(d, mk){
+  const plan = cardPaymentPlan(d);
+  return round2(Object.values(plan.byPayment).filter(r => monthOf(r.date) === mk).reduce((t,r) => t + Math.min(r.fromPrior, r.applied), 0));
+}
 /** Saldo a favor of a card: the part of its payments not applied to anything. */
 function cardCredit(d, cardId){
   const plan = cardPaymentPlan(d);
@@ -1876,8 +1923,8 @@ function monthSummary(d, mk){
     income, accrued: accruedTotal(d, mk), cashFlow: cash, plannedSavings: sav,
     // Metas y fondos: real contributions of the month are set aside; expenses paid from a goal/fund were already set aside, so the
     // cash flow amount is given back here (once). Both are 0 without goals/funds, so the result is the same as before.
-    goalContributions: goalContributionsIn(d, mk), paidFromFunds: paidFromFundsCash(d, mk),
-    unallocated: round2(income - cash - sav - goalContributionsIn(d, mk) + paidFromFundsCash(d, mk)),
+    goalContributions: goalContributionsIn(d, mk), paidFromFunds: paidFromFundsCash(d, mk), paidFromPrior: paidFromPriorCash(d, mk),
+    unallocated: round2(income - cash - sav - goalContributionsIn(d, mk) + paidFromFundsCash(d, mk) + paidFromPriorCash(d, mk)),
     savingsRate: income > 0 ? (income - cash) / income : null,
     // Ahorro planeado: plannedSavings (above) is the planned amount of the savings/debt lines (Fondo de Emergencia,
     // Diezmo, Otras Metas de Ahorro, Pagos Extra a Deuda); this is that amount ÷ income of the month.
@@ -1906,7 +1953,7 @@ function buildSnapshot(d, mk, closedAt, balances){
   return {
     month: mk, closed_at: closedAt || new Date().toISOString(),
     income, income_estimates_excluded: round2(inc.total - income),
-    accrued: accruedTotal(d, mk), cash_flow: cash, unallocated: round2(income - cash - sav - goalContributionsIn(d, mk) + paidFromFundsCash(d, mk)), planned_savings: sav,
+    accrued: accruedTotal(d, mk), cash_flow: cash, unallocated: round2(income - cash - sav - goalContributionsIn(d, mk) + paidFromFundsCash(d, mk) + paidFromPriorCash(d, mk)), planned_savings: sav,
     bank_fees: round2(bankFees(d, mk).reduce((t,e)=>t+Number(e.amount||0),0)),
     categories: accruedByCategory(d, mk),
     income_items: real.map(i => ({ date:i.date, source:i.source, amount:round2(i.amount), irregular: !!i.irregular })),
@@ -2221,13 +2268,14 @@ function moneyShort(n){ n=Number(n)||0; if (Math.abs(n)>=1e6) return '$'+(n/1e6)
 const utcDate = s => { const p=parseYMD(s); return new Date(Date.UTC(p.y,p.m,p.d)); };
 // Dates and month/day names follow the interface language: es "5 dic 2026", en "Dec 5, 2026". Money is "$1,234.56" in both.
 const LOCALES = { es:'es-MX', en:'en-US' };
-let LOCALE = 'es-MX', DF, DM, MY, MS;
+let LOCALE = 'es-MX', DF, DM, MY, MS, ML;
 function setFormatters(){
   LOCALE = LOCALES[LANG] || 'es-MX';
   DF = new Intl.DateTimeFormat(LOCALE, {day:'numeric', month:'short', year:'numeric', timeZone:'UTC'});
   DM = new Intl.DateTimeFormat(LOCALE, {day:'numeric', month:'long', timeZone:'UTC'});
   MY = new Intl.DateTimeFormat(LOCALE, {month:'long', year:'numeric', timeZone:'UTC'});
   MS = new Intl.DateTimeFormat(LOCALE, {month:'short', timeZone:'UTC'});
+  ML = new Intl.DateTimeFormat(LOCALE, {month:'long', timeZone:'UTC'});
 }
 setFormatters();
 const fmtDate = s => isISO(s) ? DF.format(utcDate(s)) : '';
@@ -2235,6 +2283,7 @@ const dayMonth = s => isISO(s) ? DM.format(utcDate(s)) : '';
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const monthName = mk => MY.format(utcDate(mk+'-01'));
 const monthShort = mk => MS.format(utcDate(mk+'-01')).replace('.','');
+const monthOnly = mk => ML.format(utcDate(mk+'-01'));
 /** A moment (ISO timestamp) as a local date / date and time / time, in the interface language. */
 const fmtStamp = iso => new Date(iso).toLocaleDateString(LOCALE, {day:'numeric', month:'short', year:'numeric'});
 const fmtStampTime = iso => new Date(iso).toLocaleString(LOCALE);
@@ -2623,8 +2672,18 @@ function renderMore(){
     <nav class="moregrid" id="moreGrid" aria-label="${esc(t('more.aria'))}">${MORE.map(k => `<a class="moreitem" href="#${k}" data-more="${k}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg><span>${esc(t('nav.' + k))}</span></a>`).join('')}</nav>
     <div class="card" id="prefsCard"><h3>${t('prefs.title')}</h3>
       <label class="f"><span>${t('prefs.language')}</span><select id="langSelect">${LANGS.map(([k,l]) => opt(k, LANG, l)).join('')}</select></label>
-      <p class="muted small">${t('prefs.languageHelp')}</p></div>`;
+      <p class="muted small">${t('prefs.languageHelp')}</p>
+      <label class="f" style="margin-top:12px"><span>${t('prior.label')}</span><input id="priorInput" inputmode="decimal" value="${esc(priorInitial().toFixed(2))}"></label>
+      <p class="muted small" id="priorInfo">${t('prior.available', { x: money(priorAvailable(D())), used: money(priorUsed(D())) })}</p>
+      <p class="muted small">${t('prior.help', { x: money(PRIOR_DEFAULT) })}</p></div>`;
   $('#langSelect').onchange = e => setLang(e.target.value, true);
+  $('#priorInput').onchange = e => {
+    const v = parseMoney(e.target.value);
+    if (!isFinite(v) || v < 0){ toast(t('err.amount')); e.target.value = priorInitial().toFixed(2); return; }
+    LS.set('priorBalance', round2(v)); e.target.value = round2(v).toFixed(2);
+    $('#priorInfo').textContent = t('prior.available', { x: money(priorAvailable(D())), used: money(priorUsed(D())) });
+    toast(t('prior.saved', { x: money(v) }));
+  };
 }
 /* ---------------- Metas y fondos (own section) ---------------- */
 function renderGoals(){
@@ -2828,7 +2887,7 @@ function renderDashboard(){
       <div class="tile"><div class="k">${t('dash.income')}</div><div class="v">${money(s.income)}</div><div class="s">${tn('dash.incomeSub', inc.items.length)}${inc.items.some(i=>i.estimated) ? t('dash.inclEstimates') : ''}</div></div>
       <div class="tile"><div class="k">${t('dash.accrued')}</div><div class="v">${money(s.accrued)}</div><div class="s">${t('dash.accruedSub')}</div></div>
       <div class="tile"><div class="k">${t('dash.cash')}</div><div class="v">${money(s.cashFlow)}</div><div class="s">${t('dash.cashSub')}</div></div>
-      <div class="tile"><div class="k">${t('dash.unalloc')}</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">${t('dash.unallocSub', { x: money(s.plannedSavings) })}${s.goalContributions ? t('dash.toGoals', { x: money(s.goalContributions) }) : ''}${s.paidFromFunds ? t('dash.fromFunds', { x: money(s.paidFromFunds) }) : ''}</div></div>
+      <div class="tile"><div class="k">${t('dash.unalloc')}</div><div class="v ${s.unallocated<0?'neg':''}">${money(s.unallocated)}</div><div class="s">${t('dash.unallocSub', { x: money(s.plannedSavings) })}${s.goalContributions ? t('dash.toGoals', { x: money(s.goalContributions) }) : ''}${s.paidFromFunds ? t('dash.fromFunds', { x: money(s.paidFromFunds) }) : ''}${s.paidFromPrior ? t('dash.fromPrior', { x: money(s.paidFromPrior) }) : ''}</div></div>
       <div class="tile" id="tilePlannedSavings"><div class="k">${t('dash.plannedSavings')}</div><div class="v">${s.plannedSavingsRate===null?'—':Math.round(s.plannedSavingsRate*100)+'%'}</div><div class="s">${t('dash.plannedSavingsSub', { x: money(s.plannedSavings) })}</div></div>
     </div>
     ${snapshotSummary(d, mk, today)}
@@ -3441,7 +3500,7 @@ function cardPaymentSummary(r){
   if (r.statement > 0) parts.push(t('cp.toStatement', { x: money(r.statement) }) + (r.prior > 0 ? ' ' + t('cp.inclPrior', { x: money(r.prior) }) : ''));
   if (r.after > 0) parts.push(t('cp.toAfter', { x: money(r.after) }));
   if (r.excess > 0) parts.push(t('cp.toCredit', { x: money(r.excess) }));
-  return parts.join(' · ');
+  return parts.join(' · ') + '<br>' + t('cp.origin', { a: money(r.fromPrior), month: monthOnly(monthOf(r.date)), b: money(r.fromMonth) });
 }
 function cardPaymentsList(d, c){
   const rows = (d.CardPayments||[]).filter(p => p.card_id === c.id).slice().sort((a,b) => b.date.localeCompare(a.date));
@@ -3462,6 +3521,12 @@ function openCardPayment(cardId){
       <label class="f"><span>${t('cp.amount')}</span><input id="cpAmount" inputmode="decimal" placeholder="$0.00"></label>
       <label class="f"><span>${t('simp.date')}</span><input id="cpDate" type="date" value="${esc(todayISO())}"></label>
     </div>
+    <div class="flabel" style="margin-top:6px">${t('cp.source')}</div>
+    <div class="form-grid">
+      <label class="f"><span>${t('cp.fromPrior')}</span><input id="cpPrior" inputmode="decimal" placeholder="$0.00"></label>
+      <label class="f"><span id="cpMonthLbl">${t('cp.fromMonth', { month: monthOnly(monthOf(todayISO())) })}</span><input id="cpMonth" inputmode="decimal" placeholder="$0.00"></label>
+    </div>
+    <p class="muted small" id="cpSrcInfo"></p>
     <label class="f"><span>${t('common.notesOptional')}</span><input id="cpNotes"></label>
     <div id="cpOut" aria-live="polite"></div>
     <div class="callout bad hidden" id="cpErr"></div>
@@ -3469,11 +3534,22 @@ function openCardPayment(cardId){
   const read = () => {
     card = d.Cards.find(c => c.id === $('#cpCard').value) || card;
     const raw = $('#cpAmount').value.trim();
-    return { card, amount: raw === '' ? NaN : parseMoney(raw), date: $('#cpDate').value, notes: $('#cpNotes').value.trim() };
+    const part = id => { const s = $(id).value.trim(); return s === '' ? 0 : parseMoney(s); };
+    return { card, amount: raw === '' ? NaN : parseMoney(raw), date: $('#cpDate').value, notes: $('#cpNotes').value.trim(), prior: part('#cpPrior'), month: part('#cpMonth') };
   };
-  const rowOf = v => normalizeRow('CardPayments', Object.assign({ id: uid('cp_'), card_id: v.card.id, date: v.date, amount: round2(v.amount), notes: v.notes }, paymentStatement(v.card, v.date)));
+  const rowOf = v => normalizeRow('CardPayments', Object.assign({ id: uid('cp_'), card_id: v.card.id, date: v.date, amount: round2(v.amount), from_prior: round2(v.prior), from_month: round2(v.month), notes: v.notes }, paymentStatement(v.card, v.date)));
+  /** Error text when the two sources are wrong, '' when they are fine. */
+  const sourceError = v => {
+    if (!isFinite(v.prior) || !isFinite(v.month) || v.prior < 0 || v.month < 0) return t('cp.errSourceNeg');
+    if (cents(v.prior) + cents(v.month) !== cents(v.amount)) return t('cp.errSourceSum', { a: money(v.prior), b: money(v.month), sum: money((cents(v.prior) + cents(v.month)) / 100), total: money(v.amount) });
+    if (cents(v.prior) > cents(priorAvailable(d))) return t('cp.errPrior', { x: money(priorAvailable(d)) });
+    return '';
+  };
   const calc = () => {
     const v = read(), out = $('#cpOut');
+    $('#cpMonthLbl').textContent = t('cp.fromMonth', { month: monthOnly(monthOf(isISO(v.date) ? v.date : todayISO())) });
+    const sum = (isFinite(v.prior) ? cents(v.prior) : 0) + (isFinite(v.month) ? cents(v.month) : 0);
+    $('#cpSrcInfo').innerHTML = t('cp.priorAvail', { x: money(priorAvailable(d)) }) + (v.amount > 0 ? ' ' + (sum === cents(v.amount) ? t('cp.sumOk', { x: money(v.amount) }) : `<strong class="warn-t">${t('cp.sumBad', { sum: money(sum / 100), total: money(v.amount) })}</strong>`) : '');
     const st = isISO(v.date) ? lastStatement(v.card, v.date) : null, ps = isISO(v.date) ? paymentStatement(v.card, v.date) : { statement_close:'' };
     const stLine = !st ? '' : ps.statement_close ? t('cp.stCaptured', { close: esc(fmtDate(st.close)), x: money(ps.statement_balance) }) : t('cp.stNone', { close: esc(fmtDate(st.close)) });
     if (!(v.amount > 0) || !isISO(v.date)){ out.innerHTML = `<p class="muted small">${stLine ? stLine + ' ' : ''}${t('cp.owed', { x: money(cardUnpaid(d, v.card.id, isISO(v.date) ? v.date : todayISO(), isISO(v.date) ? v.date : todayISO())) })}</p>`; return; }
@@ -3485,13 +3561,14 @@ function openCardPayment(cardId){
       + line(t('cp.rowAfter'), money(r.after), '')
       + line(t('cp.rowPurchases'), String(n), split ? tn('cp.splitHelp', split) : '')
       + line(t('cp.credit'), money(r.excess), r.excess > 0 ? t('cp.creditHelp') : '', r.excess > 0 ? 'warn' : '')
+      + (sum === cents(v.amount) ? line(t('cp.unallocDrop', { month: monthOnly(monthOf(v.date)) }), money(round2(r.applied - Math.min(round2(v.prior), r.applied))), t('cp.unallocDropHelp', { x: money(Math.min(round2(v.prior), r.applied)) })) : '')
       + `<p class="muted small">${t('cp.notSpending', { date: esc(fmtDate(v.date)) })}</p>`;
   };
   form.oninput = calc; form.onchange = calc;
   form.onsubmit = ev => {
     ev.preventDefault();
     const v = read(), err = $('#cpErr');
-    const msg = !d.Cards.some(c => c.id === v.card.id) ? t('err.chooseCard') : !(v.amount > 0) ? t('err.amountPositive') : !isISO(v.date) ? t('err.date') : '';
+    const msg = !d.Cards.some(c => c.id === v.card.id) ? t('err.chooseCard') : !(v.amount > 0) ? t('err.amountPositive') : !isISO(v.date) ? t('err.date') : sourceError(v);
     if (msg){ err.textContent = msg; err.classList.remove('hidden'); return; }
     const row = rowOf(v);
     d.CardPayments = d.CardPayments || []; d.CardPayments.push(row);
@@ -3674,7 +3751,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
-  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, cardPaymentPlan, cashPieces, cashFlowExpenses, cardUnpaid, cardCredit, unpaidAfter, lastStatement, paymentStatement, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
+  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, priorInitial, priorAvailable, priorUsed, paidFromPriorCash, monthOnly, cardPaymentPlan, cashPieces, cashFlowExpenses, cardUnpaid, cardCredit, unpaidAfter, lastStatement, paymentStatement, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, monthName, monthShort, fmtStamp, parseMoney,
   t, tn, lbl, setLang, getLang: () => LANG, I18N, LANGS, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
