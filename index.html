@@ -668,6 +668,7 @@ const I18N = {
     "dash.toGoals": " · {x} aportado a metas y fondos",
     "dash.unalloc": "Dinero no asignado",
     "dash.unallocSub": "Después de {x} de ahorro planeado",
+    "dash.unrecorded": "Sin registrar: {x} (estado de cuenta sin compras en la app)",
     "dash.window": ", ventana {w}",
     "due.due": "Vence {date}",
     "due.expected": "Compras registradas que vencen ese día: {x}",
@@ -680,6 +681,7 @@ const I18N = {
     "due.statement": "estado de cuenta {x}",
     "due.today": "Vence hoy",
     "due.tomorrow": "Vence mañana",
+    "due.unrecorded": "Sin registrar del estado de cuenta que vence ese día: {x}",
     "due.window": "ventana {w}",
     "err.amount": "Captura un monto válido.",
     "err.amountPositive": "Captura un monto mayor que cero.",
@@ -1301,6 +1303,7 @@ const I18N = {
     "dash.toGoals": " · {x} put into goals and funds",
     "dash.unalloc": "Unallocated cash",
     "dash.unallocSub": "After {x} planned savings",
+    "dash.unrecorded": "Unrecorded: {x} (statement amount with no purchases in the app)",
     "dash.window": ", window {w}",
     "due.due": "Due {date}",
     "due.expected": "Recorded purchases due that day: {x}",
@@ -1313,6 +1316,7 @@ const I18N = {
     "due.statement": "statement {x}",
     "due.today": "Due today",
     "due.tomorrow": "Due tomorrow",
+    "due.unrecorded": "Unrecorded part of the statement due that day: {x}",
     "due.window": "window {w}",
     "err.amount": "Enter a valid amount.",
     "err.amountPositive": "Enter an amount greater than zero.",
@@ -1781,24 +1785,29 @@ function lastStatement(card, iso){
   const close = fmtYMD(c), sd = statementDates(close, card);
   return sd ? { close, pay: sd.pay } : null;
 }
-/** Statement data saved with a new payment: the card's captured statement balance, only when it belongs to the statement that is
-    still unpaid on the payment date (latest close on or before the date, due on or after it; and the card's due date, if set, matches). */
+/** The statement a card's captured balance belongs to: the latest close on or before the card's due date, paid on that due date.
+    Needs a captured statement balance > 0 and a due date; otherwise null (nothing is counted for a statement that is not captured). */
+function cardStatement(card){
+  if (!card || !capturedNum(card.statement_balance) || Number(card.statement_balance) <= 0 || !isISO(card.due_date)) return null;
+  const st = lastStatement(card, card.due_date);
+  return st ? { close: st.close, pay: card.due_date, balance: round2(card.statement_balance) } : null;
+}
+/** Statement data saved with a new payment: the card's captured statement, when the payment date is between its close and its due date. */
 function paymentStatement(card, iso){
-  const st = card && lastStatement(card, iso);
-  if (!st || iso > st.pay || !capturedNum(card.statement_balance) || Number(card.statement_balance) <= 0) return { statement_close:'', statement_balance:'' };
-  if (isISO(card.due_date) && card.due_date !== st.pay) return { statement_close:'', statement_balance:'' };
-  return { statement_close: st.close, statement_balance: round2(card.statement_balance) };
+  const st = cardStatement(card);
+  if (!st || !isISO(iso) || iso < st.close || iso > st.pay) return { statement_close:'', statement_balance:'' };
+  return { statement_close: st.close, statement_balance: st.balance };
 }
 const isCardPurchase = e => counted(e) && e.payment_method === 'Credit Card' && isISO(e.date) && Number(e.amount) > 0;
 let PLAN_CACHE = { key: null, plan: null };
 function cardPaymentPlan(d){
   const pays = (d.CardPayments||[]).filter(p => isISO(p.date) && cents(p.amount) > 0 && d.Cards.some(c => c.id === p.card_id))
     .slice().sort((a,b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
-  const plan = { pieces: {}, left: {}, prior: [], byPayment: {} };
-  if (!pays.length) return plan;
-  const key = JSON.stringify([pays, d.Cards.map(c => [c.id, c.cutoff_day, c.payment_day]), d.Expenses.filter(e => e.payment_method === 'Credit Card').map(e => [e.id, e.date, e.cash_date, e.amount, e.card_id, e.status])]);
+  const plan = { pieces: {}, left: {}, prior: [], unrecorded: [], byPayment: {} };
+  const key = JSON.stringify([pays, d.Cards.map(c => [c.id, c.cutoff_day, c.payment_day, c.statement_balance, c.due_date]), d.Expenses.filter(e => e.payment_method === 'Credit Card').map(e => [e.id, e.date, e.cash_date, e.amount, e.card_id, e.status])]);
   if (PLAN_CACHE.key === key) return PLAN_CACHE.plan;
-  const left = {}, priorLeft = {};
+  const left = {}, priorLeft = {}, stPay = {};
+  const recordedIn = (card, close) => d.Expenses.filter(e => isCardPurchase(e) && e.card_id === card.id && (statementDates(e.date, card) || {}).close === close).reduce((t,e) => t + cents(e.amount), 0);
   for (const p of pays){
     const card = d.Cards.find(c => c.id === p.card_id);
     let rest = cents(p.amount);
@@ -1807,8 +1816,8 @@ function cardPaymentPlan(d){
     if (isISO(p.statement_close) && capturedNum(p.statement_balance)){
       const k = p.card_id + '|' + p.statement_close;
       if (priorLeft[k] === undefined){
-        const recorded = d.Expenses.filter(e => isCardPurchase(e) && e.card_id === p.card_id && (statementDates(e.date, card) || {}).close === p.statement_close).reduce((t,e) => t + cents(e.amount), 0);
-        priorLeft[k] = Math.max(0, cents(p.statement_balance) - recorded);
+        priorLeft[k] = Math.max(0, cents(p.statement_balance) - recordedIn(card, p.statement_close));
+        const sd = statementDates(p.statement_close, card); stPay[k] = { card_id: p.card_id, close: p.statement_close, pay: sd ? sd.pay : p.date };
       }
       const use = Math.min(rest, priorLeft[k]);
       if (use > 0){ priorLeft[k] -= use; rest -= use; r.prior = use / 100; r.statement += use;
@@ -1831,6 +1840,18 @@ function cardPaymentPlan(d){
     plan.byPayment[p.id] = r;
   }
   for (const id in left) plan.left[id] = left[id] / 100;
+  // Sin registrar: the part of each captured statement with no recorded purchases, not covered by a payment, leaves the bank on the
+  // statement's due date (with or without payments). A statement already used by a payment keeps the balance saved with the payment.
+  for (const card of d.Cards){
+    const st = cardStatement(card); if (!st) continue;
+    const k = card.id + '|' + st.close;
+    if (priorLeft[k] === undefined) priorLeft[k] = Math.max(0, cents(st.balance) - recordedIn(card, st.close));
+    stPay[k] = { card_id: card.id, close: st.close, pay: st.pay };
+  }
+  for (const k of Object.keys(stPay).sort()){
+    const x = stPay[k], amt = priorLeft[k] || 0; if (amt <= 0) continue;
+    plan.unrecorded.push({ id: 'unrec_' + x.card_id + '_' + x.close, date: x.close, cash_date: x.pay, category: '', subcategory: '', description: '', payment_method: 'Credit Card', amount: amt / 100, essential: 'Yes', card_id: x.card_id, status: 'Counted', _unrecorded: x.close });
+  }
   PLAN_CACHE = { key, plan };
   return plan;
 }
@@ -1850,7 +1871,7 @@ function cashFlowExpenses(d, mk){
     if (!plan.pieces[e.id]){ if (monthOf(e.cash_date) === mk) out.push(e); continue; }
     for (const pc of cashPieces(e, plan)) if (monthOf(pc.date) === mk) out.push(Object.assign({}, e, { cash_date: pc.date, amount: pc.amount }, pc.paid ? { _paidBy: pc.payment_id } : {}));
   }
-  for (const pr of plan.prior) if (monthOf(pr.cash_date) === mk) out.push(pr);
+  for (const pr of plan.prior.concat(plan.unrecorded)) if (monthOf(pr.cash_date) === mk) out.push(pr);
   return out;
 }
 /** What is still owed on recorded purchases of a card (after payments), counting only parts due on or after `from`. */
@@ -1886,7 +1907,8 @@ function cashFlowBreakdown(d, mk){
     if (e.payment_method === 'Credit Card'){
       const card = d.Cards.find(c=>c.id===e.card_id);
       key = 'card|'+e.card_id+'|'+e.cash_date;
-      g = groups.get(key) || { type:'card', card, cardName: card ? card.name : t('card.unknown'), date:e.cash_date, window: card ? windowLabel(card) : '', amount:0 };
+      g = groups.get(key) || { type:'card', card, cardName: card ? card.name : t('card.unknown'), date:e.cash_date, window: card ? windowLabel(card) : '', amount:0, unrecorded:0 };
+      if (e._unrecorded || e._prior) g.unrecorded = round2(g.unrecorded + Number(e.amount||0));
     } else {
       key = 'm|'+e.payment_method;
       g = groups.get(key) || { type:'method', method:e.payment_method, amount:0 };
@@ -2894,7 +2916,7 @@ function renderDashboard(){
     <div class="grid two">
       <div class="card"><h3>${t('dash.cashBreakdown')}</h3>
         ${br.length ? br.map(g => g.type==='card'
-          ? `<div class="cashline"><span>${esc(g.cardName)}, ${esc(dayMonth(g.date))}${g.window && g.window.includes('–') ? esc(t('dash.window', { w: g.window })) : ''}</span><strong>${money(g.amount)}</strong></div>`
+          ? `<div class="cashline"><span>${esc(g.cardName)}, ${esc(dayMonth(g.date))}${g.window && g.window.includes('–') ? esc(t('dash.window', { w: g.window })) : ''}${g.unrecorded ? `<span class="muted small" data-unrec style="display:block">${t('dash.unrecorded', { x: money(g.unrecorded) })}</span>` : ''}</span><strong>${money(g.amount)}</strong></div>`
           : `<div class="cashline"><span>${esc(lbl('pm', g.method))}</span><strong>${money(g.amount)}</strong></div>`).join('') : `<p class="muted small">${t('dash.noCashOut')}</p>`}
         <div class="cashline"><span><strong>${t('common.total')}</strong></span><strong>${money(s.cashFlow)}</strong></div>
         <p class="muted small">${t('dash.cashNote')}</p>
@@ -3012,8 +3034,9 @@ function cardDuePanel(d, today){
     const due = (isISO(c.due_date) && c.due_date >= today) ? c.due_date : nextCardPayment(c, today);
     const days = due ? diffDays(today, due) : null;
     const plan = cardPaymentPlan(d), expected = round2(d.Expenses.filter(e=>counted(e) && e.card_id===c.id && e.payment_method==='Credit Card').reduce((t,e)=>t+cashPieces(e, plan).filter(pc => !pc.paid && pc.date===due).reduce((s,pc)=>s+pc.amount,0),0));
+    const unrec = round2(plan.unrecorded.filter(u => u.card_id === c.id && u.cash_date === due).reduce((t,u) => t + u.amount, 0));
     const warn = days !== null && days <= 7;
-    return `<li><div class="main"><div class="t">${esc(cardLabel(c))}</div><div class="sub">${t('due.due', { date: esc(fmtDate(due)) })} · ${t('due.window', { w: esc(windowLabel(c)) })}${c.statement_balance!=='' ? ' · ' + t('due.statement', { x: money(c.statement_balance) }) : ''}${c.no_interest_payment!=='' ? ' · ' + t('due.noInterest', { x: money(c.no_interest_payment) }) : ''}${c.minimum_payment!=='' ? ' · ' + t('due.minimum', { x: money(c.minimum_payment) }) : ''}</div><div class="sub">${t('due.expected', { x: money(expected) })}</div></div>
+    return `<li><div class="main"><div class="t">${esc(cardLabel(c))}</div><div class="sub">${t('due.due', { date: esc(fmtDate(due)) })} · ${t('due.window', { w: esc(windowLabel(c)) })}${c.statement_balance!=='' ? ' · ' + t('due.statement', { x: money(c.statement_balance) }) : ''}${c.no_interest_payment!=='' ? ' · ' + t('due.noInterest', { x: money(c.no_interest_payment) }) : ''}${c.minimum_payment!=='' ? ' · ' + t('due.minimum', { x: money(c.minimum_payment) }) : ''}</div><div class="sub">${t('due.expected', { x: money(expected) })}</div>${unrec ? `<div class="sub" data-unrec>${t('due.unrecorded', { x: money(unrec) })}</div>` : ''}</div>
       ${warn ? `<span class="badge ${days<=2?'bad':'warn'}">⚠ ${days===0 ? t('due.today') : days===1 ? t('due.tomorrow') : t('due.inDaysWarn', { n: days })}</span>` : `<span class="badge">${tn('due.inDays', days)}</span>`}</li>`;
   }).join('') + '</ul>';
 }
@@ -3751,7 +3774,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
-  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, priorInitial, priorAvailable, priorUsed, paidFromPriorCash, monthOnly, cardPaymentPlan, cashPieces, cashFlowExpenses, cardUnpaid, cardCredit, unpaidAfter, lastStatement, paymentStatement, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
+  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, priorInitial, priorAvailable, priorUsed, paidFromPriorCash, monthOnly, cardPaymentPlan, cardStatement, cardDuePanel, cashPieces, cashFlowExpenses, cardUnpaid, cardCredit, unpaidAfter, lastStatement, paymentStatement, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, monthName, monthShort, fmtStamp, parseMoney,
   t, tn, lbl, setLang, getLang: () => LANG, I18N, LANGS, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only

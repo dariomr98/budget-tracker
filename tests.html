@@ -957,7 +957,7 @@ async function run(BT, win){
     check(G22, 'Amex $1,000.00: oldest first — $769.99 covered in full, $349.00 split into $230.01 paid + $118.99 left', rm.purchases, [{ id:'m1', amount:769.99, split:false }, { id:'m2', amount:230.01, split:true }]);
     check(G22, 'Amex split: the paid part moves to Dec 6; the rest keeps Jan 12', BT.cashPieces(m.Expenses[1], pm).map(x => [x.date, x.amount, x.paid]), [['2026-12-06', 230.01, true], ['2027-01-12', 118.99, false]]);
     check(G22, 'Amex: December $1,000.00 on Dec 6, January $1,754.03 on Jan 12; total = $2,754.03', [groups(m,'2026-12','card_amex'), groups(m,'2027-01','card_amex'), +(cardOut(m,'2026-12','card_amex') + cardOut(m,'2027-01','card_amex')).toFixed(2)], [[['2026-12-06', 1000]], [['2027-01-12', 1754.03]], 2754.03]);
-    check(G22, 'Amex: all from December → December unallocated drops $1,000.00; saldo anterior unchanged', [+(BT.monthSummary(m,'2026-12').income - BT.monthSummary(m,'2026-12').unallocated).toFixed(2), BT.monthSummary(m,'2026-12').paidFromPrior, BT.priorAvailable(m)], [1000, 0, 4000]);
+    check(G22, 'Amex: all from December → December unallocated drops $1,000.00 (plus BBVA $3,845.00 sin registrar on Dec 23); saldo anterior unchanged', [+(BT.monthSummary(m,'2026-12').income - BT.monthSummary(m,'2026-12').unallocated).toFixed(2), BT.monthSummary(m,'2026-12').paidFromPrior, BT.priorAvailable(m)], [4845, 0, 4000]);
     check(G22, 'Amex: still owed $1,754.03, no credit; accrued unchanged', [BT.cardUnpaid(m,'card_amex','2026-12-06'), BT.cardCredit(m,'card_amex'), BT.accruedTotal(m,'2026-11')], [1754.03, 0, 1898.24]);
     pay(m, 'p2', 'card_amex', '2026-12-10', 200);
     check(G22, 'A second payment continues where the first stopped (rest of $349.00 first, then $210.00 in part)', BT.cardPaymentPlan(m).byPayment.p2.purchases, [{ id:'m2', amount:118.99, split:false }, { id:'m3', amount:81.01, split:true }]);
@@ -967,9 +967,9 @@ async function run(BT, win){
     [['m1','2026-11-24',769.99],['m2','2026-11-24',349],['m3','2026-11-27',210],['m4','2026-11-29',569.25],['m5','2026-12-01',251.1],['m6','2026-12-03',604.69]].forEach(([id,dt,v]) => X(x,id,dt,v,'card_amex'));
     pay(x, 'p1', 'card_amex', '2026-12-06', 3000);
     check(G22, 'Payment above what is owed: $2,754.03 applied, $245.97 credit balance', [BT.cardPaymentPlan(x).byPayment.p1.applied, BT.cardPaymentPlan(x).byPayment.p1.excess, BT.cardCredit(x,'card_amex')], [2754.03, 245.97, 245.97]);
-    check(G22, 'The excess is not cash flow nor spending: Dec + Jan = $2,754.03', [BT.cashFlowTotal(x,'2026-12'), BT.cashFlowTotal(x,'2027-01'), BT.accruedTotal(x,'2026-12')], [2754.03, 0, 855.79]);
+    check(G22, 'The excess is not cash flow nor spending: Amex Dec + Jan = $2,754.03 (December also has BBVA $3,845.00 sin registrar)', [cardOut(x,'2026-12','card_amex'), BT.cashFlowTotal(x,'2026-12'), BT.cashFlowTotal(x,'2027-01'), BT.accruedTotal(x,'2026-12')], [2754.03, 6599.03, 0, 855.79]);
     { const y = base(); X(y,'z1','2026-11-24',1000,'card_amex'); pay(y,'p1','card_amex','2026-12-06',1500,1500);
-      check(G22, 'Excess paid from saldo anterior: only what was applied is given back ($1,000.00), December unallocated unchanged', [BT.monthSummary(y,'2026-12').paidFromPrior, +(BT.monthSummary(y,'2026-12').income - BT.monthSummary(y,'2026-12').unallocated).toFixed(2), BT.cardCredit(y,'card_amex')], [1000, 0, 500]); }
+      check(G22, 'Excess paid from saldo anterior: only what was applied is given back ($1,000.00); December unallocated only has BBVA $3,845.00 sin registrar', [BT.monthSummary(y,'2026-12').paidFromPrior, +(BT.monthSummary(y,'2026-12').income - BT.monthSummary(y,'2026-12').unallocated).toFixed(2), BT.cardCredit(y,'card_amex')], [1000, 3845, 500]); }
 
     // 5. What a payment can cover
     const w = base();
@@ -983,6 +983,40 @@ async function run(BT, win){
     check(G22, 'Excluded purchases are not covered', (() => { const v = base(); X(v,'e1','2026-11-10',200,'card_amex').status = 'Excluded'; pay(v,'p1','card_amex','2026-12-06',100); return BT.cardPaymentPlan(v).byPayment.p1.excess; })(), 100);
     { const c = base().Cards[0];
       check(G22, 'Statement saved with a payment only while that statement is unpaid and matches the card\'s due date', [BT.paymentStatement(c,'2026-12-06').statement_balance, BT.paymentStatement(c,'2026-12-23').statement_balance, BT.paymentStatement(c,'2026-12-24').statement_balance, BT.paymentStatement(Object.assign({}, c, { due_date:'2027-01-23' }),'2026-12-06').statement_balance, BT.paymentStatement(Object.assign({}, c, { statement_balance:'' }),'2026-12-06').statement_balance], [3845, 3845, '', '', '']); }
+    // 5b. Sin registrar: the statement part with no recorded purchases leaves the bank on the statement's due date, with or without payments
+    { const unrecOf = (d, mk, card) => BT.cashFlowBreakdown(d, mk).filter(g => g.type === 'card' && g.card && g.card.id === card).map(g => [g.date, g.amount, g.unrecorded]);
+      const drop = (d, mk) => { const s = BT.monthSummary(d, mk); return +(s.income - s.unallocated).toFixed(2); };
+      const e0 = base(); e0.Income[0].amount = 20000;
+      check(G22, 'Statement with no recorded purchases: $3,845.00 sin registrar on its due date (Dec 23), no payments needed', [unrecOf(e0,'2026-12','card_bancomer'), BT.cardPaymentPlan(e0).unrecorded.map(u => [u.card_id, u.date, u.cash_date, u.amount])], [[['2026-12-23', 3845, 3845]], [['card_bancomer', '2026-12-03', '2026-12-23', 3845]]]);
+      check(G22, 'Sin registrar is cash flow, not accrued spending, and lowers that month\'s unallocated cash', [BT.cashFlowTotal(e0,'2026-12'), BT.accruedTotal(e0,'2026-12'), BT.accruedTotal(e0,'2026-11'), drop(e0,'2026-12'), BT.cashFlowTotal(e0,'2027-01')], [3845, 0, 0, 3845, 0]);
+      check(G22, 'Statement or due date not captured → nothing sin registrar', [BT.cardPaymentPlan(Object.assign(base(), { Cards: base().Cards.map((c,i) => i ? c : Object.assign({}, c, { statement_balance:'' })) })).unrecorded.length, BT.cardPaymentPlan(Object.assign(base(), { Cards: base().Cards.map((c,i) => i ? c : Object.assign({}, c, { due_date:'' })) })).unrecorded.length], [0, 0]);
+      const f0 = base(); X(f0,'s1','2026-11-10',2000,'card_bancomer'); X(f0,'s2','2026-11-24',1845,'card_bancomer');
+      check(G22, 'Statement fully recorded: nothing sin registrar, Dec 23 = the purchases ($3,845.00) once', [BT.cardPaymentPlan(f0).unrecorded.length, unrecOf(f0,'2026-12','card_bancomer'), BT.cashFlowTotal(f0,'2026-12')], [0, [['2026-12-23', 3845, 0]], 3845]);
+      const h0 = base(); X(h0,'s1','2026-11-10',3000,'card_bancomer');
+      check(G22, 'Statement partly recorded: $3,000.00 purchases + $845.00 sin registrar, both on Dec 23', [unrecOf(h0,'2026-12','card_bancomer'), BT.cashFlowTotal(h0,'2026-12')], [[['2026-12-23', 3845, 845]], 3845]);
+      const p0 = base(); p0.Income[0].amount = 20000; const u0 = BT.monthSummary(p0,'2026-12').unallocated;
+      pay(p0,'p1','card_bancomer','2026-12-06',3845,3845);
+      check(G22, 'Payment from saldo anterior covers the sin registrar part: it moves to Dec 6, Dec 23 is empty, December unallocated goes up $3,845.00', [unrecOf(p0,'2026-12','card_bancomer'), BT.cardPaymentPlan(p0).unrecorded.length, BT.cashFlowTotal(p0,'2026-12'), +(BT.monthSummary(p0,'2026-12').unallocated - u0).toFixed(2), BT.monthSummary(p0,'2026-12').paidFromPrior], [[['2026-12-06', 3845, 3845]], 0, 3845, 3845, 3845]);
+      const q0 = base(); q0.Income[0].amount = 20000; const v0 = BT.monthSummary(q0,'2026-12').unallocated;
+      pay(q0,'p1','card_bancomer','2026-12-06',3845,0);
+      check(G22, 'Payment from December covers the sin registrar part: counted once (Dec 6), December unallocated unchanged', [unrecOf(q0,'2026-12','card_bancomer'), BT.cashFlowTotal(q0,'2026-12'), +(BT.monthSummary(q0,'2026-12').unallocated - v0).toFixed(2)], [[['2026-12-06', 3845, 3845]], 3845, 0]);
+      const r0 = base(); r0.Income[0].amount = 20000; const w0 = BT.monthSummary(r0,'2026-12').unallocated;
+      pay(r0,'p1','card_bancomer','2026-12-06',1000,0);
+      check(G22, 'Partial payment $1,000.00 from December: $1,000.00 on Dec 6, $2,845.00 still sin registrar on Dec 23; total $3,845.00 once; unallocated unchanged', [unrecOf(r0,'2026-12','card_bancomer'), BT.cashFlowTotal(r0,'2026-12'), +(BT.monthSummary(r0,'2026-12').unallocated - w0).toFixed(2), BT.cardCredit(r0,'card_bancomer')], [[['2026-12-06', 1000, 1000], ['2026-12-23', 2845, 2845]], 3845, 0, 0]);
+      const s0 = base(); s0.Income[0].amount = 20000; const x0 = BT.monthSummary(s0,'2026-12').unallocated;
+      pay(s0,'p1','card_bancomer','2026-12-06',1000,1000);
+      check(G22, 'Partial payment $1,000.00 from saldo anterior: December unallocated goes up $1,000.00; $2,845.00 stays on Dec 23', [unrecOf(s0,'2026-12','card_bancomer'), +(BT.monthSummary(s0,'2026-12').unallocated - x0).toFixed(2), BT.priorAvailable(s0)], [[['2026-12-06', 1000, 1000], ['2026-12-23', 2845, 2845]], 1000, 3000]);
+      // BBVA with the statement amounts of the real case: $812.47 recorded in the statement, $3,032.53 sin registrar, $1,612.42 after the cutoff
+      const b0 = base(); b0.Income[0].amount = 36000;
+      X(b0,'r1','2026-11-24',548.71,'card_bancomer'); X(b0,'r2','2026-12-02',263.76,'card_bancomer');
+      [['a1','2026-12-04',707.4],['a2','2026-12-04',188],['a3','2026-12-04',352.02],['a4','2026-12-05',30],['a5','2026-12-05',75],['a6','2026-12-05',260]].forEach(([id,dt,v]) => X(b0,id,dt,v,'card_bancomer'));
+      const noCard = base(); noCard.Income[0].amount = 36000; noCard.Cards[0].statement_balance = ''; const uNone = BT.monthSummary(noCard,'2026-12').unallocated;
+      const ub = BT.monthSummary(b0,'2026-12').unallocated;
+      check(G22, 'BBVA real amounts before the payment: Dec 23 $3,845.00 ($3,032.53 sin registrar), Jan 23 $1,612.42; December unallocated down $3,845.00', [unrecOf(b0,'2026-12','card_bancomer'), groups(b0,'2027-01','card_bancomer'), +(uNone - ub).toFixed(2)], [[['2026-12-23', 3845, 3032.53]], [['2027-01-23', 1612.42]], 3845]);
+      pay(b0,'p1','card_bancomer','2026-12-06',5457.42,4000);
+      const ua = BT.monthSummary(b0,'2026-12').unallocated;
+      check(G22, 'BBVA real amounts, $4,000.00 saldo anterior + $1,457.42 December: unallocated +$2,387.58 (+$4,000.00 − $1,612.42); down $1,457.42 vs no card', [+(ua - ub).toFixed(2), +(uNone - ua).toFixed(2), unrecOf(b0,'2026-12','card_bancomer'), groups(b0,'2027-01','card_bancomer'), BT.cardCredit(b0,'card_bancomer'), BT.cardUnpaid(b0,'card_bancomer','2026-12-06')], [2387.58, 1457.42, [['2026-12-06', 5457.42, 3032.53]], [], 0, 0]);
+      }
     { // language does not change any of this
       const run = () => { const q = base(); [['m1','2026-11-24',769.99],['m2','2026-11-24',349]].forEach(([id,dt,v]) => X(q,id,dt,v,'card_amex')); pay(q,'p1','card_amex','2026-12-06',1000); const pl = BT.cardPaymentPlan(q); return JSON.stringify([pl.byPayment.p1, BT.cashFlowBreakdown(q,'2026-12').map(g=>[g.date,g.amount])]); };
       BT.setLang('en', false); const en = run(); BT.setLang('es', false); const es = run();
@@ -1044,6 +1078,24 @@ async function run(BT, win){
     doc.querySelector('[data-cpdel]').click(); await tick();
     check(G22, 'Deleting the payment from the card restores the due dates and the saldo anterior', [St.data.CardPayments.length, groups(St.data,'2026-12','card_bancomer'), groups(St.data,'2027-01','card_bancomer'), BT.priorAvailable(St.data)], [0, [['2026-12-23', 3845]], [['2027-01-23', 1612.42]], 4000]);
 
+    { // Sin registrar on screen: Dashboard cash flow breakdown and the cards-due panel, in Español and English
+      const z = base(); X(z,'s1','2026-11-10',3000,'card_bancomer'); St.data = z; St.dirty = {}; St.persist();
+      const mText = () => doc.querySelector('#main .monthbar .m').textContent;
+      const isDec = () => /2026/.test(mText()) && /^(dic|dec)/i.test(mText().trim());
+      const goDec = async () => { win.location.hash = '#dashboard'; await tick(); BT.render(); await tick();
+        for (let i = 0; i < 40 && !isDec(); i++){ doc.querySelector('[data-mprev="dash"]').click(); await tick(); }
+        for (let i = 0; i < 80 && !isDec(); i++){ doc.querySelector('[data-mnext="dash"]').click(); await tick(); } };
+      const cashTxt = () => [...doc.querySelectorAll('#main .cashline')].map(x => x.textContent.replace(/\s+/g, ' ')).join(' | ');
+      await goDec();
+      ok(G22, 'Dashboard (Dec 2026): BBVA Dec 23 $3,845.00 shows "Sin registrar: $845.00"', isDec() && /BBVA, 23 de diciembre.*Sin registrar: \$845\.00.*\$3,845\.00/.test(cashTxt()) && doc.querySelectorAll('#main [data-unrec]').length >= 1, cashTxt().slice(0, 400));
+      ok(G22, 'Cards due panel: "Sin registrar del estado de cuenta que vence ese día: $845.00" next to the recorded purchases ($3,000.00)', /Compras registradas que vencen ese día: \$3,000\.00/.test(BT.cardDuePanel(z, '2026-12-06')) && /Sin registrar del estado de cuenta que vence ese día: \$845\.00/.test(BT.cardDuePanel(z, '2026-12-06')));
+      BT.setLang('en', true); await tick(); BT.render(); await tick();
+      ok(G22, 'English: "Unrecorded: $845.00" in the breakdown and the due panel', /Unrecorded: \$845\.00/.test(cashTxt()) && /Unrecorded part of the statement due that day: \$845\.00/.test(BT.cardDuePanel(z, '2026-12-06')), cashTxt().slice(0, 400));
+      check(G22, 'English: same Sin registrar amounts as in Español', BT.cardPaymentPlan(z).unrecorded.map(u => [u.cash_date, u.amount]), [['2026-12-23', 845]]);
+      BT.setLang('es', true); await tick();
+      St.data.Cards[0].statement_balance = 3000; BT.render(); await tick();
+      ok(G22, 'Statement fully recorded: no "Sin registrar" on screen', doc.querySelectorAll('#main [data-unrec]').length === 0 && !/Sin registrar/.test(BT.cardDuePanel(St.data, '2026-12-06')), cashTxt().slice(0, 300));
+    }
     win.fetch = keep.fetch; win.confirm = keep.confirm; St.data = keep.data; St.dirty = keep.dirty; St.persist();
     if (keepPrior === null) win.localStorage.removeItem('bt.test.priorBalance'); else win.localStorage.setItem('bt.test.priorBalance', keepPrior);
     win.location.hash = '#dashboard'; await tick(); BT.render();
