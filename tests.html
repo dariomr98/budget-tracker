@@ -516,9 +516,9 @@ async function run(BT, win){
     ok(G17, 'Agregar opens the expense form', routeNow() === 'add' && !!doc.querySelector('#expForm'));
     doc.querySelector('#nav a[href="#more"]').click(); await tick();
     const items = [...doc.querySelectorAll('#moreGrid .moreitem')];
-    check(G17, 'Más shows the eight icons in order', items.map(a => [a.querySelector('span').textContent, a.getAttribute('href')]),
-      [['Gastos','#log'],['Presupuesto','#budget'],['Metas y fondos','#goals'],['Ingresos','#income'],['Tarjetas','#cards'],['Foto del mes','#snapshot'],['Simuladores','#sims'],['Respaldo','#backup']]);
-    ok(G17, 'Each Más item has a large icon', items.every(a => a.querySelector('svg')) && items.length === 8);
+    check(G17, 'Más shows the nine icons in order', items.map(a => [a.querySelector('span').textContent, a.getAttribute('href')]),
+      [['Gastos','#log'],['Presupuesto','#budget'],['Metas y fondos','#goals'],['Ingresos','#income'],['Tarjetas','#cards'],['Préstamos','#loans'],['Foto del mes','#snapshot'],['Simuladores','#sims'],['Respaldo','#backup']]);
+    ok(G17, 'Each Más item has a large icon', items.every(a => a.querySelector('svg')) && items.length === 9);
     { const gc = win.getComputedStyle(doc.querySelector('#moreGrid')).gridTemplateColumns; ok(G17, 'Más: two-column grid', /^repeat\(2,/.test(gc) || gc.trim().split(/\s+/).length === 2, gc); }
     doc.querySelector('[data-more="goals"]').click(); await tick();
     ok(G17, 'Metas y fondos opens its own section', routeNow() === 'goals' && /Metas y fondos/.test(doc.querySelector('#main h2').textContent) && !!doc.querySelector('#main #goals [data-goal="gN"]'));
@@ -750,7 +750,7 @@ async function run(BT, win){
     sel.value = 'en'; sel.dispatchEvent(new win.Event('change', { bubbles: true })); await tick();
     const navTxt = () => [...doc.querySelectorAll('#nav a')].map(a => a.textContent.trim()).join('|');
     ok(G20, 'Switching to English redraws without reloading', win.__noReload === 'still here' && BT.getLang() === 'en' && doc.documentElement.lang === 'en' && navTxt() === 'Home|Add|More' && doc.querySelector('#main h2').textContent.trim() === 'More' && doc.querySelector('#langSelect').value === 'en', navTxt());
-    ok(G20, 'English: Más items and preferences are in English', [...doc.querySelectorAll('#moreGrid a span')].map(e => e.textContent).join('|') === 'Expenses|Budget|Goals and funds|Income|Cards|Month snapshot|Simulators|Backup' && /Language/.test(doc.querySelector('#prefsCard').textContent));
+    ok(G20, 'English: Más items and preferences are in English', [...doc.querySelectorAll('#moreGrid a span')].map(e => e.textContent).join('|') === 'Expenses|Budget|Goals and funds|Income|Cards|Loans|Month snapshot|Simulators|Backup' && /Language/.test(doc.querySelector('#prefsCard').textContent));
     await go('#dashboard');
     ok(G20, 'English: Dashboard tiles in English', [...doc.querySelectorAll('#main .tiles .tile .k')].map(k => k.textContent.trim()).join('|') === 'Income|Accrued spending|Cash flow|Unallocated cash|Planned savings');
     check(G20, 'Preference saved in localStorage (bt.test.lang = "en")', win.localStorage.getItem('bt.test.lang'), '"en"');
@@ -1101,6 +1101,115 @@ async function run(BT, win){
     win.location.hash = '#dashboard'; await tick(); BT.render();
   }
 
+  // ---- Préstamos: loans entered in the app (no code per loan), interest = rate × balance × days ÷ 360, prepayment simulator
+  const G23 = 'Préstamos';
+  {
+    const doc = win.document, St = BT.Store;
+    const keep = { data: St.data, dirty: St.dirty, fetch: win.fetch, confirm: win.confirm, lang: BT.getLang() };
+    const tick = () => new Promise(r => setTimeout(r, 40));
+    // The loan as the user enters it from the statement (Scotiabank, Dec 3 2026 cutoff)
+    const SC = { id:'L1', name:'Scotiabank Préstamo Personal', lender:'Scotiabank', original_amount:200000, annual_rate:27.85, term_months:48, current_installment:4, balance:193246.12, balance_date:'2026-12-03', interest:4634.42, iva:475.60, principal:2422.88, iva_pct:10.26, due_date:'2027-01-04', cutoff_day:3, payment_day:4, payments:{}, notes:'' };
+    const withLoan = (x = {}) => { const d = BT.defaultData(); d.Loans = [BT.normalizeRow('Loans', Object.assign({}, SC, x))]; return d; };
+    const L0 = withLoan().Loans[0];
+    // Interest
+    const calc = BT.loanInterest(L0.balance, L0.annual_rate, '2026-12-03', '2027-01-03');
+    ok(G23, 'Interest Dec 3 → Jan 3 (31 days) = 27.85% × $193,246.12 × 31 ÷ 360 ≈ statement $4,634.42 (difference under $1)', Math.abs(calc - 4634.42) < 1, `calc ${calc}`);
+    check(G23, 'Interest uses the days of the period (31) and the 360-day year', [BT.loanCut(L0, 0), BT.loanCut(L0, 1), calc], ['2026-12-03', '2027-01-03', 4634.42]);
+    ok(G23, 'IVA at the loan\'s 10.26% on that interest ≈ statement $475.60 (difference under $1)', Math.abs(calc * BT.loanIvaRate(L0) - 475.60) < 1, String(calc * BT.loanIvaRate(L0)));
+    check(G23, 'Monthly payment = interest + IVA + principal = $7,532.90; 45 installments left (4 of 48)', [BT.loanMonthly(L0), BT.loanRemaining(L0)], [7532.90, 45]);
+    check(G23, 'IVA (%) for projections: the field; empty → IVA ÷ interest of the statement; nothing → 10.26%', [BT.loanIvaRate(L0), +BT.loanIvaRate(withLoan({ iva_pct:'' }).Loans[0]).toFixed(4), BT.loanIvaRate(withLoan({ iva_pct:'', iva:'', interest:'' }).Loans[0]), BT.LOAN_IVA_DEFAULT], [0.1026, 0.1026, 0.1026, 10.26]);
+    // Cash flow
+    { const d = withLoan(), sch = BT.loanSchedule(d, d.Loans[0]);
+      check(G23, 'Expected payments: 45 installments, $7,532.90 each, from Jan 4 2027 (4 of 48) to Sep 4 2030 (48 of 48)', [sch.length, sch[0], sch[1].date, sch[44]], [45, { k:4, date:'2027-01-04', amount:7532.90 }, '2027-02-04', { k:48, date:'2030-09-04', amount:7532.90 }]);
+      check(G23, 'The full monthly payment counts in cash flow on its due date (January), not in December', [BT.cashFlowTotal(d,'2026-12'), BT.cashFlowTotal(d,'2027-01'), BT.cashFlowTotal(d,'2027-02')], [0, 7532.90, 7532.90]);
+      check(G23, 'Shown as its own line in the cash flow breakdown; not accrued spending and not in Gastos', [BT.cashFlowBreakdown(d,'2027-01').map(g => [g.type, g.name, g.date, g.k, g.amount]), BT.accruedTotal(d,'2027-01'), d.Expenses.length], [[['loan', 'Scotiabank Préstamo Personal', '2027-01-04', 4, 7532.90]], 0, 0]);
+      const before = BT.monthSummary(d,'2027-01').unallocated;
+      d.Expenses.push(Object.assign(BT.normalizeRow('Expenses', { id:'ex4', date:'2027-01-03', category:'Pagos de Préstamos', payment_method:'Bank Transfer', amount:7532.90, status:'Counted', essential:'Yes' }), { cash_date:'2027-01-03' }));
+      d.Loans[0].payments = { 4: 'ex4' };
+      check(G23, 'Installment paid by a recorded expense: the expense counts and the expected payment does not (no double count)', [BT.cashFlowTotal(d,'2027-01'), BT.loanSchedule(d, d.Loans[0]).length, BT.monthSummary(d,'2027-01').unallocated, BT.loanPaymentsRecorded(d, d.Loans[0])], [7532.90, 44, before, [4]]);
+      d.Expenses = [];
+      check(G23, 'If that expense is deleted from Gastos, the expected payment comes back', [BT.cashFlowTotal(d,'2027-01'), BT.loanPaymentsRecorded(d, d.Loans[0])], [7532.90, []]); }
+    // Prepayment simulator: $20,000.00 on Dec 20 2026
+    { const r = BT.simulateLoanPrepay(L0, 20000, '2026-12-20');
+      check(G23, 'Without prepayment (current payment until paid): ' + r.base.periods + ' installments, interest + IVA ' + BT.money(r.base.interest), [r.base.payment, r.base.periods > 0, r.base.interest > 0], [7532.90, true, true]);
+      ok(G23, 'Default option (cláusula 71ª): lower monthly payment, same term (45 installments): ' + BT.money(r.keepTerm.payment) + ', saves ' + BT.money(r.keepTerm.saving), r.keepTerm.periods === 45 && r.keepTerm.payment < 7532.90 && r.keepTerm.interest < r.base.interest && r.keepTerm.saving === +(r.base.interest - r.keepTerm.interest).toFixed(2) && r.keepTerm.saving > 0, JSON.stringify(r.keepTerm));
+      ok(G23, 'Other option (confirm with the bank): same payment $7,532.90, shorter term: ' + r.shortenTerm.periods + ' installments, saves ' + BT.money(r.shortenTerm.saving), r.shortenTerm.confirm === true && r.shortenTerm.payment === 7532.90 && r.shortenTerm.periods < r.base.periods && r.shortenTerm.saving > r.keepTerm.saving, JSON.stringify(r.shortenTerm));
+      const lvl = BT.loanRun(L0, r.keepTerm.payment, 45, { date:'2026-12-20', amount:20000 }, true);
+      check(G23, 'Lower-payment option really pays the loan in 45 installments (balance $0.00)', [lvl.periods, lvl.balance], [45, 0]);
+      const i1 = BT.loanRun(Object.assign({}, L0, { balance: 0.01 }), 7532.90, 1, null, true);
+      ok(G23, 'Prepayment splits the first period\'s interest at its date (days before on the old balance, days after on the new one)', i1.periods === 1);
+      check(G23, 'Invalid prepayments: before the cutoff, zero, or the whole balance', [BT.simulateLoanPrepay(L0, 1000, '2026-12-01').error, BT.simulateLoanPrepay(L0, 0, '2026-12-20').error, BT.simulateLoanPrepay(L0, 193246.12, '2026-12-20').error, BT.simulateLoanPrepay(withLoan({ balance:'' }).Loans[0], 1000, '2026-12-20').error], ['date', 'amount', 'payoff', 'data']);
+      const en = (BT.setLang('en', false), JSON.stringify(BT.simulateLoanPrepay(L0, 20000, '2026-12-20'))); BT.setLang('es', false);
+      ok(G23, 'Same simulation in Español and English', en === JSON.stringify(r)); }
+    // In the app: add, edit, record payment, delete — nothing about a specific loan is in the code
+    const d0 = BT.defaultData(); St.data = d0; St.dirty = {}; St.persist();
+    let calls = 0; win.fetch = async () => { calls++; return new Response('{}'); }; win.confirm = () => true;
+    win.location.hash = '#loans'; await tick();
+    ok(G23, 'Más → Préstamos opens an empty list with "Agregar préstamo"', /Préstamos/.test(doc.querySelector('#main h2').textContent) && doc.querySelector('#addLoan').textContent.trim() === 'Agregar préstamo' && doc.querySelectorAll('[data-loan]').length === 0);
+    const fill = vals => { const f = doc.querySelector('#dlgForm'); for (const k in vals) f.elements[k].value = vals[k]; };
+    const submit = async () => { doc.querySelector('#dlgForm button[type=submit]').click(); await tick(); };
+    doc.querySelector('#addLoan').click(); await tick();
+    check(G23, 'Add form has every field (IVA % starts at 10.26)', ['name','lender','original_amount','annual_rate','term_months','current_installment','balance','balance_date','interest','iva','principal','iva_pct','due_date','cutoff_day','payment_day'].map(k => !!doc.querySelector('#dlgForm').elements[k]).concat([doc.querySelector('#dlgForm').elements.iva_pct.value]), [true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,'10.26']);
+    await submit();
+    ok(G23, 'Name is required: not saved', /nombre/.test(doc.querySelector('#dlgErr').textContent) && St.data.Loans.length === 0);
+    fill({ name:'Scotiabank Préstamo Personal', lender:'Scotiabank', original_amount:'200,000', annual_rate:'27.85', term_months:'48', current_installment:'50', balance:'193,246.12', balance_date:'2026-12-03', interest:'4,634.42', iva:'475.60', principal:'2,422.88', due_date:'2027-01-04', cutoff_day:'3', payment_day:'4' });
+    await submit();
+    ok(G23, 'Current installment above the term (50 of 48): not saved', /cuota actual/.test(doc.querySelector('#dlgErr').textContent) && St.data.Loans.length === 0);
+    fill({ current_installment:'4' }); await submit();
+    const ln = St.data.Loans[0];
+    check(G23, 'Saved from the form (no code needed): one loan in the Loans tab, only Loans pending, no Google calls in test mode', [St.data.Loans.length, ln && [ln.name, ln.lender, ln.original_amount, ln.annual_rate, ln.term_months, ln.current_installment, ln.balance, ln.balance_date, ln.interest, ln.iva, ln.principal, ln.iva_pct, ln.due_date, ln.cutoff_day, ln.payment_day], Object.keys(St.dirty), calls], [1, ['Scotiabank Préstamo Personal','Scotiabank',200000,27.85,48,4,193246.12,'2026-12-03',4634.42,475.6,2422.88,10.26,'2027-01-04',3,4], ['Loans'], 0]);
+    const cardTxt = () => doc.querySelector('[data-loan]').textContent.replace(/\s+/g, ' ');
+    ok(G23, 'Loan card: 4 de 48, capital $193,246.12 (corte 3 dic 2026), total $7,532.90 and the calculated interest $4,634.42 for 31 days', /Cuota\s*4 de 48/.test(cardTxt()) && /\$193,246\.12 \(corte 3 dic 2026\)/.test(cardTxt()) && /Mensualidad total\s*\$7,532\.90/.test(cardTxt()) && /calculado: \$4,634\.42 por 31 días/.test(cardTxt()), cardTxt().slice(0, 600));
+    check(G23, 'Each loan has Registrar pago, Simular abono and Editar', [...doc.querySelectorAll('[data-loan] .row button')].map(b => b.textContent.trim()), ['Registrar pago', 'Simular abono', 'Editar']);
+    doc.querySelector('[data-ledit]').click(); await tick();
+    ok(G23, 'Edit: the loan has no payments, so Borrar is enabled', !doc.querySelector('#dlgDel').disabled);
+    fill({ notes:'Pago domiciliado', iva_pct:'16' }); await submit();
+    check(G23, 'Edit saves the changes in place (same id, still one loan)', [St.data.Loans.length, St.data.Loans[0].id === ln.id, St.data.Loans[0].notes, St.data.Loans[0].iva_pct], [1, true, 'Pago domiciliado', 16]);
+    doc.querySelector('[data-ledit]').click(); await tick(); fill({ iva_pct:'10.26' }); await submit();
+    // Dashboard line in January
+    check(G23, 'January cash flow has the expected $7,532.90 payment', [BT.cashFlowBreakdown(St.data,'2027-01').filter(g => g.type === 'loan').map(g => [g.date, g.amount])], [[['2027-01-04', 7532.90]]]);
+    // Registrar pago
+    doc.querySelector('[data-lpay]').click(); await tick();
+    ok(G23, 'Registrar pago: installment 4 de 48 first, amount $7,532.90, Bank Transfer', doc.querySelector('#lpK').value === '4' && doc.querySelector('#lpAmount').value === '7532.90' && doc.querySelector('#lpMethod').value === 'Bank Transfer');
+    doc.querySelector('#lpDate').value = '2027-01-04'; await submit();
+    const ex = St.data.Expenses[0];
+    check(G23, 'Payment saved as an expense in Gastos (Pagos de Préstamos) linked to installment 4; Expenses and Loans pending', [St.data.Expenses.length, ex && [ex.date, ex.cash_date, ex.category, ex.payment_method, ex.amount, ex.status], St.data.Loans[0].payments[4] === ex.id, Object.keys(St.dirty).sort()], [1, ['2027-01-04','2027-01-04','Pagos de Préstamos','Bank Transfer',7532.90,'Counted'], true, ['Expenses','Loans']]);
+    check(G23, 'January counts it once ($7,532.90), now as the expense', [BT.cashFlowTotal(St.data,'2027-01'), BT.cashFlowBreakdown(St.data,'2027-01').map(g => g.type)], [7532.90, ['method']]);
+    doc.querySelector('[data-ledit]').click(); await tick();
+    ok(G23, 'A loan with a recorded payment cannot be deleted', doc.querySelector('#dlgDel').disabled && /no se pueden borrar/.test(doc.querySelector('#dlgDel').title));
+    doc.querySelector('#dlgCancel').click(); await tick();
+    // Simulator in the app
+    doc.querySelector('[data-lsim]').click(); await tick();
+    const setV = (sel, v) => { const el = doc.querySelector(sel); el.value = v; el.dispatchEvent(new win.Event('input', { bubbles: true })); };
+    setV('#lsAmount', '20,000'); setV('#lsDate', '2026-12-20');
+    const simTxt = () => doc.querySelector('#lsOut').textContent.replace(/\s+/g, ' ');
+    const sr = BT.simulateLoanPrepay(St.data.Loans[0], 20000, '2026-12-20');
+    ok(G23, 'Simulator default: cláusula 71ª — lower payment, same term; shows new payment, term, interest and saving', /cláusula 71ª/.test(simTxt()) && simTxt().includes('Mensualidad nueva' + BT.money(sr.keepTerm.payment)) && /Plazo restante\s*45 cuotas/.test(simTxt()) && simTxt().includes(BT.money(sr.keepTerm.saving)) && !doc.querySelector('[data-lsconfirm]'), simTxt().slice(0, 400));
+    doc.querySelector('#lsOpt [data-v="shortenTerm"]').click(); await tick();
+    ok(G23, 'Other option: same payment, shorter term, marked "Confirmar con el banco"', /Confirmar con el banco/.test(doc.querySelector('[data-lsconfirm]').textContent) && simTxt().includes('Plazo restante' + sr.shortenTerm.periods + ' cuotas'), simTxt().slice(0, 400));
+    check(G23, 'Simulator saves nothing', [St.data.Expenses.length, JSON.stringify(St.data.Loans[0].payments)], [1, JSON.stringify({ 4: ex.id })]);
+    doc.querySelector('#lsClose').click(); await tick();
+    // English
+    BT.setLang('en', true); win.location.hash = '#loans'; BT.render(); await tick();
+    ok(G23, 'English: Loans, Add loan, Record payment, Simulate prepayment, installment 4 of 48', /Loans/.test(doc.querySelector('#main h2').textContent) && doc.querySelector('#addLoan').textContent.trim() === 'Add loan' && /Record payment/.test(cardTxt()) && /Simulate prepayment/.test(cardTxt()) && /Installment\s*4 of 48/.test(cardTxt()), cardTxt().slice(0, 300));
+    doc.querySelector('[data-lsim]').click(); await tick(); setV('#lsAmount', '20,000'); setV('#lsDate', '2026-12-20');
+    doc.querySelector('#lsOpt [data-v="shortenTerm"]').click(); await tick();
+    ok(G23, 'English simulator: "Confirm with the bank" on the shorter-term option', /Confirm with the bank/.test(doc.querySelector('[data-lsconfirm]').textContent));
+    doc.querySelector('#lsClose').click(); await tick();
+    BT.setLang('es', true); BT.render(); await tick();
+    // Delete the payment, then the loan
+    doc.querySelector('[data-lplist] summary').click(); doc.querySelector('[data-lpdel]').click(); await tick();
+    check(G23, 'Deleting the payment removes its expense and the link; the expected payment is back', [St.data.Expenses.length, St.data.Loans[0].payments, BT.cashFlowBreakdown(St.data,'2027-01').map(g => g.type)], [0, {}, ['loan']]);
+    doc.querySelector('[data-ledit]').click(); await tick();
+    ok(G23, 'Without payments the loan can be deleted', !doc.querySelector('#dlgDel').disabled);
+    doc.querySelector('#dlgDel').click(); await tick();
+    check(G23, 'Deleted: no loans left, nothing in January', [St.data.Loans.length, BT.cashFlowTotal(St.data,'2027-01'), doc.querySelectorAll('[data-loan]').length], [0, 0, 0]);
+    { const c = BT.exportCSV(withLoan({ payments: { 4: 'ex4' } }));
+      check(G23, 'CSV backup includes Loans (with the payment links) and restores it', BT.importCSV(c).Loans.map(l => [l.id, l.balance, l.iva_pct, l.payments]), [['L1', 193246.12, 10.26, { 4: 'ex4' }]]); }
+    win.fetch = keep.fetch; win.confirm = keep.confirm; St.data = keep.data; St.dirty = keep.dirty; St.persist(); BT.setLang(keep.lang, false);
+    win.location.hash = '#dashboard'; await tick(); BT.render();
+  }
+
   // ---- Sync safety with an existing 6-tab sheet (fake Google API, nothing leaves the browser)
   const G13 = 'Sync safety: new tab only';
   const Sy = BT._Sync, Au = BT._Auth, L = BT._LS;
@@ -1127,34 +1236,37 @@ async function run(BT, win){
     const a = await scenario(OLD_TABS, {});
     check(G13, 'Keeps the same spreadsheet ID (no new sheet)', [a.id, L.get('sheetId', null)], ['TEST_SHEET_ID','TEST_SHEET_ID']);
     check(G13, 'Never calls "create spreadsheet"', a.calls.filter(c=>c.method==='POST' && /\/spreadsheets$/.test(c.url)).length, 0);
-    check(G13, 'Only adds the missing tabs (IrregularIncome, MonthSnapshots, GoalsFunds, GoalContributions, CardPayments)', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome','addSheet:MonthSnapshots','addSheet:GoalsFunds','addSheet:GoalContributions','addSheet:CardPayments']);
-    check(G13, 'Writes only the new tabs (headers)', writesOf(a.calls), ['IrregularIncome!A1','MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1','CardPayments!A1']);
+    check(G13, 'Only adds the missing tabs (IrregularIncome, MonthSnapshots, GoalsFunds, GoalContributions, CardPayments, Loans)', structOf(a.calls).map(r=>Object.keys(r)[0]+':'+(r.addSheet?r.addSheet.properties.title:'')), ['addSheet:IrregularIncome','addSheet:MonthSnapshots','addSheet:GoalsFunds','addSheet:GoalContributions','addSheet:CardPayments','addSheet:Loans']);
+    check(G13, 'Writes only the new tabs (headers)', writesOf(a.calls), ['IrregularIncome!A1','MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1','CardPayments!A1','Loans!A1']);
     check(G13, 'Header row is id, date, source, amount, notes', a.calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data.find(x=>x.range==='IrregularIncome!A1').values[0], ['id','date','source','amount','notes']);
-    ok(G13, 'Clears nothing outside the new tabs', clearsOf(a.calls).every(r=>/^(IrregularIncome|MonthSnapshots|GoalsFunds|GoalContributions|CardPayments)!/.test(r)), JSON.stringify(clearsOf(a.calls)));
+    ok(G13, 'Clears nothing outside the new tabs', clearsOf(a.calls).every(r=>/^(IrregularIncome|MonthSnapshots|GoalsFunds|GoalContributions|CardPayments|Loans)!/.test(r)), JSON.stringify(clearsOf(a.calls)));
     check(G13, 'Local expenses untouched', St.data.Expenses.map(e=>e.id), ['e1']);
-    const ALL_TABS = [...OLD_TABS, 'IrregularIncome', 'MonthSnapshots', 'GoalsFunds', 'GoalContributions', 'CardPayments'];
+    const ALL_TABS = [...OLD_TABS, 'IrregularIncome', 'MonthSnapshots', 'GoalsFunds', 'GoalContributions', 'CardPayments', 'Loans'];
     const b = await scenario(ALL_TABS, {});
     check(G13, 'All tabs already exist: no structural changes, no writes', [structOf(b.calls).length, writesOf(b.calls).length, clearsOf(b.calls).length], [0,0,0]);
     const b7 = await scenario([...OLD_TABS, 'IrregularIncome'], {});
-    check(G13, '7-tab sheet: adds only the tabs it lacks', structOf(b7.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['MonthSnapshots','GoalsFunds','GoalContributions','CardPayments']);
-    check(G13, '7-tab sheet: writes only the new headers', writesOf(b7.calls), ['MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1','CardPayments!A1']);
+    check(G13, '7-tab sheet: adds only the tabs it lacks', structOf(b7.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['MonthSnapshots','GoalsFunds','GoalContributions','CardPayments','Loans']);
+    check(G13, '7-tab sheet: writes only the new headers', writesOf(b7.calls), ['MonthSnapshots!A1','GoalsFunds!A1','GoalContributions!A1','CardPayments!A1','Loans!A1']);
     const hdr = (calls, tab) => calls.find(c=>/values:batchUpdate$/.test(c.url)).body.data.find(x=>x.range===tab+'!A1').values[0];
     check(G13, 'MonthSnapshots header columns', hdr(b7.calls, 'MonthSnapshots'), ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards']);
-    ok(G13, '7-tab sheet: clears nothing outside the new tabs', clearsOf(b7.calls).every(r=>/^(MonthSnapshots|GoalsFunds|GoalContributions|CardPayments)!/.test(r)), JSON.stringify(clearsOf(b7.calls)));
+    ok(G13, '7-tab sheet: clears nothing outside the new tabs', clearsOf(b7.calls).every(r=>/^(MonthSnapshots|GoalsFunds|GoalContributions|CardPayments|Loans)!/.test(r)), JSON.stringify(clearsOf(b7.calls)));
     const b8 = await scenario([...OLD_TABS, 'IrregularIncome', 'MonthSnapshots'], {});
-    check(G13, '8-tab sheet (with MonthSnapshots): adds only GoalsFunds, GoalContributions and CardPayments', structOf(b8.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['GoalsFunds','GoalContributions','CardPayments']);
-    check(G13, '8-tab sheet: writes only those headers', writesOf(b8.calls), ['GoalsFunds!A1','GoalContributions!A1','CardPayments!A1']);
+    check(G13, '8-tab sheet (with MonthSnapshots): adds only GoalsFunds, GoalContributions, CardPayments and Loans', structOf(b8.calls).map(r=>r.addSheet && r.addSheet.properties.title), ['GoalsFunds','GoalContributions','CardPayments','Loans']);
+    check(G13, '8-tab sheet: writes only those headers', writesOf(b8.calls), ['GoalsFunds!A1','GoalContributions!A1','CardPayments!A1','Loans!A1']);
     check(G13, 'GoalsFunds header columns', hdr(b8.calls, 'GoalsFunds'), ['id','type','name','target_amount','target_date','frequency','event_amount','notes']);
     check(G13, 'GoalContributions header columns', hdr(b8.calls, 'GoalContributions'), ['id','goal_id','date','amount','notes','paid_from']);
-    ok(G13, '8-tab sheet: clears nothing outside the new tabs', clearsOf(b8.calls).every(r=>/^(GoalsFunds|GoalContributions|CardPayments)!/.test(r)), JSON.stringify(clearsOf(b8.calls)));
-    const b10 = await scenario(ALL_TABS.filter(x => x !== 'CardPayments'), {});
-    check(G13, '10-tab sheet: adds only CardPayments, writes only its header, clears nothing else', [structOf(b10.calls).map(r=>r.addSheet && r.addSheet.properties.title), writesOf(b10.calls), clearsOf(b10.calls).every(r=>/^CardPayments!/.test(r))], [['CardPayments'], ['CardPayments!A1'], true]);
+    ok(G13, '8-tab sheet: clears nothing outside the new tabs', clearsOf(b8.calls).every(r=>/^(GoalsFunds|GoalContributions|CardPayments|Loans)!/.test(r)), JSON.stringify(clearsOf(b8.calls)));
+    const b10 = await scenario(ALL_TABS.filter(x => x !== 'CardPayments' && x !== 'Loans'), {});
+    check(G13, '10-tab sheet: adds only CardPayments and Loans, writes only their headers, clears nothing else', [structOf(b10.calls).map(r=>r.addSheet && r.addSheet.properties.title), writesOf(b10.calls), clearsOf(b10.calls).every(r=>/^(CardPayments|Loans)!/.test(r))], [['CardPayments','Loans'], ['CardPayments!A1','Loans!A1'], true]);
+    const b11 = await scenario(ALL_TABS.filter(x => x !== 'Loans'), {});
+    check(G13, 'Current 11-tab sheet: adds only Loans, writes only its header, clears nothing else', [structOf(b11.calls).map(r=>r.addSheet && r.addSheet.properties.title), writesOf(b11.calls), clearsOf(b11.calls).every(r=>/^Loans!/.test(r))], [['Loans'], ['Loans!A1'], true]);
+    check(G13, 'Loans header columns', hdr(b11.calls, 'Loans'), ['id','name','lender','original_amount','annual_rate','term_months','current_installment','balance','balance_date','interest','iva','principal','iva_pct','due_date','cutoff_day','payment_day','payments','notes']);
     check(G13, 'CardPayments header columns', hdr(b10.calls, 'CardPayments'), ['id','card_id','date','amount','from_prior','from_month','statement_close','statement_balance','notes']);
     const c = await scenario(ALL_TABS, { Expenses: 1 });
     check(G13, 'Offline queue unchanged: pending Expenses still pushed', writesOf(c.calls), ['Expenses!A1']);
     check(G13, 'Offline queue cleared after push', St.pending(), 0);
     const e = await scenario(OLD_TABS, { Expenses: 1 });
-    check(G13, 'Pending queue + missing tabs: pushes the queued table and the new tabs only', writesOf(e.calls).sort(), ['CardPayments!A1','Expenses!A1','GoalContributions!A1','GoalsFunds!A1','IrregularIncome!A1','MonthSnapshots!A1']);
+    check(G13, 'Pending queue + missing tabs: pushes the queued table and the new tabs only', writesOf(e.calls).sort(), ['CardPayments!A1','Expenses!A1','GoalContributions!A1','GoalsFunds!A1','IrregularIncome!A1','Loans!A1','MonthSnapshots!A1']);
     { // second device: sheet found in Drive (no saved ID) → the missing tab is added before the sheet is read
       const calls = [];
       win.fetch = async (url, opts={}) => {
@@ -1168,7 +1280,7 @@ async function run(BT, win){
       St.data = JSON.parse(JSON.stringify(fixture)); St.dirty = {}; Sy.checked = false; L.del('sheetId'); L.set('pristine', false);
       const id = await Sy.ensureSheet();
       const iAdd = calls.findIndex(c => /:batchUpdate$/.test(c.url) && !/values:/.test(c.url)), iRead = calls.findIndex(c => /values:batchGet/.test(c.url));
-      check(G13, 'Found from another device: same sheet ID, missing tabs added before reading', [id, structOf(calls).map(r=>r.addSheet.properties.title), iAdd >= 0 && iAdd < iRead], ['FOUND_ID', ['MonthSnapshots','GoalsFunds','GoalContributions','CardPayments'], true]);
+      check(G13, 'Found from another device: same sheet ID, missing tabs added before reading', [id, structOf(calls).map(r=>r.addSheet.properties.title), iAdd >= 0 && iAdd < iRead], ['FOUND_ID', ['MonthSnapshots','GoalsFunds','GoalContributions','CardPayments','Loans'], true]);
     }
   } catch (err) {
     ok(G13, 'Sync scenario ran', false, err.message);

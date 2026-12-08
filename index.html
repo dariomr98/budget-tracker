@@ -308,12 +308,14 @@ const TABLES = {
   MonthSnapshots: ['month','closed_at','income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','categories','income_items','cards'], // added later: one frozen "Foto del mes" per closed month
   GoalsFunds: ['id','type','name','target_amount','target_date','frequency','event_amount','notes'], // added later: goals (type goal) and recurring funds (type recurring)
   GoalContributions: ['id','goal_id','date','amount','notes','paid_from'], // added later: real contributions (paid_from "no") and expenses paid from a goal/fund (paid_from "sí", id = "pf_" + expense id)
-  CardPayments: ['id','card_id','date','amount','from_prior','from_month','statement_close','statement_balance','notes'] // added later: payments made to a card before its due date (not spending; they move the cash date of the purchases they cover)
+  CardPayments: ['id','card_id','date','amount','from_prior','from_month','statement_close','statement_balance','notes'], // added later: payments made to a card before its due date (not spending; they move the cash date of the purchases they cover)
+  Loans: ['id','name','lender','original_amount','annual_rate','term_months','current_installment','balance','balance_date','interest','iva','principal','iva_pct','due_date','cutoff_day','payment_day','payments','notes'] // added later: loans; payments = {installment number: id of the expense in Expenses that paid it}
 };
 const TABLE_NAMES = Object.keys(TABLES);
 const NUM_COLS = new Set(['amount','planned','cutoff_day','payment_day','payment_window_days','credit_limit','apr','statement_balance','minimum_payment','no_interest_payment','rows',
-  'income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','target_amount','event_amount','from_prior','from_month']);
-const JSON_COLS = new Set(['actuals','categories','income_items','cards']);
+  'income','income_estimates_excluded','accrued','cash_flow','unallocated','planned_savings','bank_fees','target_amount','event_amount','from_prior','from_month',
+  'original_amount','annual_rate','term_months','current_installment','balance','interest','iva','principal','iva_pct']);
+const JSON_COLS = new Set(['actuals','categories','income_items','cards','payments']);
 const PAYMENT_METHODS = ['Debit Card','Cash','Bank Transfer','Credit Card'];
 const INCOME_TYPES = ['Employment','Self-Employed','Other'];
 const FREQUENCIES = ['Semi-Monthly','Monthly','Weekly','Bi-Weekly','Quarterly','Annually'];
@@ -799,6 +801,74 @@ const I18N = {
     "kind.Expense": "Gasto",
     "kind.Savings": "Ahorro / plan de deuda",
     "kind.Transfer": "Transferencia (excluida)",
+    "loan.add": "Agregar préstamo",
+    "loan.balance": "Capital actual al corte",
+    "loan.balanceDate": "Fecha de corte del capital",
+    "loan.calcInterest": "calculado: {x} por {days} días",
+    "loan.cantDelete": "Los préstamos con pagos registrados no se pueden borrar",
+    "loan.cashNote": "La mensualidad prevista no aparece en Gastos ni cuenta como gasto devengado; solo en el flujo de caja. Al registrar el pago, se guarda como gasto en \"Pagos de Préstamos\" y reemplaza a la prevista.",
+    "loan.confirmDelPay": "¿Borrar el pago de la cuota {k} ({x}, {date})? También se borra de Gastos.",
+    "loan.current": "Cuota actual (por ejemplo 4)",
+    "loan.cutOn": "corte {date}",
+    "loan.days": "Día de corte / día de pago",
+    "loan.daysVal": "corte {cut} · pago {pay}",
+    "loan.dueDate": "Fecha límite de pago",
+    "loan.edit": "Editar préstamo",
+    "loan.errAmounts": "Revisa los montos: deben ser números de 0 o más.",
+    "loan.errCurrent": "La cuota actual debe ser un número entero entre 1 y el plazo.",
+    "loan.errName": "Escribe un nombre para el préstamo.",
+    "loan.errRate": "La tasa y el IVA deben ser porcentajes de 0 o más.",
+    "loan.errTerm": "El plazo debe ser un número entero de cuotas (1 a 600).",
+    "loan.expectedLine": "cuota {k} de {n} · prevista",
+    "loan.installment": "Cuota",
+    "loan.interest": "Intereses",
+    "loan.intro": "Tus préstamos. La mensualidad completa cuenta en el flujo de caja en cada fecha límite, hasta que registras el pago de esa cuota.",
+    "loan.iva": "IVA de intereses",
+    "loan.ivaPct": "IVA sobre intereses (%)",
+    "loan.ivaPctShort": "{x}% para proyectar",
+    "loan.kOfN": "{k} de {n}",
+    "loan.left.one": "queda {n}",
+    "loan.left.other": "quedan {n}",
+    "loan.lender": "Banco o institución",
+    "loan.monthly": "Mensualidad total",
+    "loan.name": "Nombre",
+    "loan.none": "Todavía no hay préstamos. Usa \"Agregar préstamo\".",
+    "loan.noneDue": "Este préstamo no tiene cuotas pendientes con fecha y monto.",
+    "loan.optKeepTerm": "Reduce la mensualidad (mismo plazo)",
+    "loan.optKeepTermHelp": "Opción por defecto: según la cláusula 71ª de Scotiabank, el abono reduce la mensualidad y mantiene el plazo.",
+    "loan.optKeepTermShort": "Menor mensualidad",
+    "loan.optShorten": "Reduce el plazo (misma mensualidad)",
+    "loan.optShortenHelp": "<strong>Confirmar con el banco:</strong> el contrato aplica el abono a reducir la mensualidad; reducir el plazo hay que pedirlo.",
+    "loan.optShortenShort": "Menor plazo",
+    "loan.original": "Monto original",
+    "loan.paidNote": "Cada pago es un gasto en Gastos ligado a su cuota. Si lo borras aquí, también se borra de Gastos.",
+    "loan.payIntro": "Pago de una cuota de {name}. Se guarda en Gastos (\"Pagos de Préstamos\") y deja de contar la mensualidad prevista de esa cuota.",
+    "loan.payNote": "Actualiza el capital, la cuota actual y la mensualidad con \"Editar\" cuando llegue tu siguiente estado de cuenta.",
+    "loan.paySaved": "Pago de {x} registrado (cuota {k}).",
+    "loan.periods.one": "{n} cuota",
+    "loan.periods.other": "{n} cuotas",
+    "loan.principal": "Capital",
+    "loan.rate": "Tasa anual",
+    "loan.rateLabel": "Tasa anual (%)",
+    "loan.registerPay": "Registrar pago",
+    "loan.saved": "Préstamo guardado: {x}.",
+    "loan.simAmount": "Monto del abono",
+    "loan.simDate": "Fecha del abono",
+    "loan.simErr.amount": "Escribe el monto del abono.",
+    "loan.simErr.data": "Para simular, captura en \"Editar\": capital al corte, fecha de corte, tasa, plazo, cuota actual y mensualidad.",
+    "loan.simErr.date": "La fecha del abono debe ser desde el corte del capital ({date}) y antes del final del plazo.",
+    "loan.simErr.payoff": "El abono cubre todo el capital: liquidaría el préstamo.",
+    "loan.simInterest": "Intereses totales (con IVA)",
+    "loan.simIntro": "Solo cálculo: no guarda nada.",
+    "loan.simNote": "Estimado. Interés = tasa × saldo × días del periodo ÷ 360, más IVA de {iva}% sobre el interés. Sin abono se usa tu mensualidad actual hasta liquidar.",
+    "loan.simNow": "Sin abono: {x}",
+    "loan.simOption": "Qué hace el abono",
+    "loan.simPayment": "Mensualidad nueva",
+    "loan.simPeriods": "Plazo restante",
+    "loan.simSaving": "Ahorro de intereses",
+    "loan.simTitle": "Simular abono a capital",
+    "loan.simulate": "Simular abono",
+    "loan.term": "Plazo original (cuotas)",
     "log.boughtOn": "comprado {date}",
     "log.byCash": "Por fecha de pago",
     "log.byDate": "Por fecha de compra",
@@ -826,6 +896,7 @@ const I18N = {
     "nav.dashboard": "Inicio",
     "nav.goals": "Metas y fondos",
     "nav.income": "Ingresos",
+    "nav.loans": "Préstamos",
     "nav.log": "Gastos",
     "nav.more": "Más",
     "nav.sims": "Simuladores",
@@ -1419,6 +1490,74 @@ const I18N = {
     "kind.Expense": "Spending",
     "kind.Savings": "Savings / debt plan line",
     "kind.Transfer": "Transfer (excluded)",
+    "loan.add": "Add loan",
+    "loan.balance": "Principal balance at cutoff",
+    "loan.balanceDate": "Cutoff date of the balance",
+    "loan.calcInterest": "calculated: {x} for {days} days",
+    "loan.cantDelete": "Loans with recorded payments cannot be deleted",
+    "loan.cashNote": "The expected payment does not appear in Expenses or count as accrued spending; only in cash flow. When you record the payment, it is saved as an expense in \"Pagos de Préstamos\" and replaces the expected one.",
+    "loan.confirmDelPay": "Delete the payment for installment {k} ({x}, {date})? It is also deleted from Expenses.",
+    "loan.current": "Current installment (e.g. 4)",
+    "loan.cutOn": "cutoff {date}",
+    "loan.days": "Cutoff day / payment day",
+    "loan.daysVal": "cutoff {cut} · payment {pay}",
+    "loan.dueDate": "Payment due date",
+    "loan.edit": "Edit loan",
+    "loan.errAmounts": "Check the amounts: they must be numbers of 0 or more.",
+    "loan.errCurrent": "The current installment must be a whole number between 1 and the term.",
+    "loan.errName": "Enter a name for the loan.",
+    "loan.errRate": "The rate and IVA must be percentages of 0 or more.",
+    "loan.errTerm": "The term must be a whole number of installments (1 to 600).",
+    "loan.expectedLine": "installment {k} of {n} · expected",
+    "loan.installment": "Installment",
+    "loan.interest": "Interest",
+    "loan.intro": "Your loans. The full monthly payment counts in cash flow on each due date, until you record the payment for that installment.",
+    "loan.iva": "IVA on interest",
+    "loan.ivaPct": "IVA on interest (%)",
+    "loan.ivaPctShort": "{x}% for projections",
+    "loan.kOfN": "{k} of {n}",
+    "loan.left.one": "{n} left",
+    "loan.left.other": "{n} left",
+    "loan.lender": "Bank or lender",
+    "loan.monthly": "Total monthly payment",
+    "loan.name": "Name",
+    "loan.none": "No loans yet. Use \"Add loan\".",
+    "loan.noneDue": "This loan has no pending installments with a date and amount.",
+    "loan.optKeepTerm": "Lower the monthly payment (same term)",
+    "loan.optKeepTermHelp": "Default option: under Scotiabank clause 71, a prepayment lowers the monthly payment and keeps the term.",
+    "loan.optKeepTermShort": "Lower payment",
+    "loan.optShorten": "Shorten the term (same payment)",
+    "loan.optShortenHelp": "<strong>Confirm with the bank:</strong> the contract applies prepayments to lower the monthly payment; shortening the term must be requested.",
+    "loan.optShortenShort": "Shorter term",
+    "loan.original": "Original amount",
+    "loan.paidNote": "Each payment is an expense in Expenses linked to its installment. Deleting it here also deletes it from Expenses.",
+    "loan.payIntro": "Payment of one installment of {name}. It is saved in Expenses (\"Pagos de Préstamos\") and the expected payment for that installment stops counting.",
+    "loan.payNote": "Update the balance, current installment and monthly payment with \"Edit\" when your next statement arrives.",
+    "loan.paySaved": "Payment of {x} recorded (installment {k}).",
+    "loan.periods.one": "{n} installment",
+    "loan.periods.other": "{n} installments",
+    "loan.principal": "Principal",
+    "loan.rate": "Annual rate",
+    "loan.rateLabel": "Annual rate (%)",
+    "loan.registerPay": "Record payment",
+    "loan.saved": "Loan saved: {x}.",
+    "loan.simAmount": "Prepayment amount",
+    "loan.simDate": "Prepayment date",
+    "loan.simErr.amount": "Enter the prepayment amount.",
+    "loan.simErr.data": "To simulate, enter in \"Edit\": balance at cutoff, cutoff date, rate, term, current installment and monthly payment.",
+    "loan.simErr.date": "The prepayment date must be on or after the balance cutoff ({date}) and before the end of the term.",
+    "loan.simErr.payoff": "The prepayment covers the whole balance: it would pay off the loan.",
+    "loan.simInterest": "Total interest (incl. IVA)",
+    "loan.simIntro": "Calculation only: nothing is saved.",
+    "loan.simNote": "Estimate. Interest = rate × balance × days in the period ÷ 360, plus {iva}% IVA on the interest. Without prepayment, your current monthly payment is used until paid off.",
+    "loan.simNow": "Without prepayment: {x}",
+    "loan.simOption": "What the prepayment does",
+    "loan.simPayment": "New monthly payment",
+    "loan.simPeriods": "Remaining term",
+    "loan.simSaving": "Interest saved",
+    "loan.simTitle": "Simulate a principal prepayment",
+    "loan.simulate": "Simulate prepayment",
+    "loan.term": "Original term (installments)",
     "log.boughtOn": "bought {date}",
     "log.byCash": "By cash date",
     "log.byDate": "By purchase date",
@@ -1446,6 +1585,7 @@ const I18N = {
     "nav.dashboard": "Home",
     "nav.goals": "Goals and funds",
     "nav.income": "Income",
+    "nav.loans": "Loans",
     "nav.log": "Expenses",
     "nav.more": "More",
     "nav.sims": "Simulators",
@@ -1842,7 +1982,7 @@ function cashFlowExpenses(d, mk){
     for (const pc of cashPieces(e, plan)) if (monthOf(pc.date) === mk) out.push(Object.assign({}, e, { cash_date: pc.date, amount: pc.amount }, pc.paid ? { _paidBy: pc.payment_id } : {}));
   }
   for (const pr of plan.prior.concat(plan.unrecorded)) if (monthOf(pr.cash_date) === mk) out.push(pr);
-  return out;
+  return out.concat(loanCashRows(d, mk));
 }
 /** What is still owed on recorded purchases of a card (after payments), counting only parts due on or after `from`. */
 function cardUnpaid(d, cardId, from, upToPurchase){
@@ -1855,13 +1995,102 @@ function cardCredit(d, cardId){
   const plan = cardPaymentPlan(d);
   return round2(Object.values(plan.byPayment).filter(r => r.card_id === cardId).reduce((t,r) => t + r.excess, 0));
 }
+/* ---------------- Préstamos (Loans) ----------------
+   Each loan is entered by the user (Más → Préstamos); nothing is fixed in the code. The monthly payment (interest + IVA on the
+   interest + principal) counts in cash flow on each due date, from the current installment to the last one, until a payment is
+   recorded for that installment: "Registrar pago" saves an expense in Gastos (Pagos de Préstamos) and links it in loan.payments
+   ({installment: expense id}); then that expense counts instead, never both. Interest of a period = annual rate × balance × days ÷ 360. */
+const LOAN_IVA_DEFAULT = 10.26;
+const LOAN_CATEGORY = 'Pagos de Préstamos';
+function loanMonthly(l){ return round2((Number(l.interest)||0) + (Number(l.iva)||0) + (Number(l.principal)||0)); }
+/** IVA rate on interest used for projections: the loan's IVA (%) field, else IVA ÷ interest of the captured payment, else 10.26%. */
+function loanIvaRate(l){
+  if (capturedNum(l.iva_pct) && Number(l.iva_pct) >= 0) return Number(l.iva_pct) / 100;
+  if (Number(l.interest) > 0 && capturedNum(l.iva)) return Number(l.iva) / Number(l.interest);
+  return LOAN_IVA_DEFAULT / 100;
+}
+/** Interest of a period: annual rate (%) × balance × days ÷ 360. */
+function loanInterest(balance, ratePct, from, to){ return (isISO(from) && isISO(to)) ? round2((Number(balance)||0) * (Number(ratePct)||0) / 100 * diffDays(from, to) / 360) : 0; }
+/** Remaining installments, counting the current one (4 of 48 → 45). */
+function loanRemaining(l){ const n = Number(l.term_months), k = Number(l.current_installment); return (Number.isInteger(n) && Number.isInteger(k) && k >= 1 && k <= n) ? n - k + 1 : 0; }
+/** Cutoff date k periods after the balance date (k = 0 is the balance date itself). */
+function loanCut(l, k){ const p = parseYMD(l.balance_date), day = Number(l.cutoff_day) >= 1 && Number(l.cutoff_day) <= 31 ? Number(l.cutoff_day) : p.d; return k === 0 ? l.balance_date : fmtYMD(clampDay(p.y, p.m + k, day)); }
+/** Due date of installment current + j (j = 0 is the captured due date). */
+function loanDueDate(l, j){
+  if (!isISO(l.due_date)) return '';
+  if (j === 0) return l.due_date;
+  const p = parseYMD(l.due_date), day = Number(l.payment_day) >= 1 && Number(l.payment_day) <= 31 ? Number(l.payment_day) : p.d;
+  return fmtYMD(clampDay(p.y, p.m + j, day));
+}
+/** Expense that paid an installment, if it still exists. */
+function loanPaidBy(d, l, k){ const id = (l.payments || {})[k]; return id ? d.Expenses.find(e => e.id === id) || null : null; }
+function loanPaymentsRecorded(d, l){ return Object.keys(l.payments || {}).map(Number).filter(k => loanPaidBy(d, l, k)).sort((a,b) => a - b); }
+/** Installments still expected (not paid by a recorded expense): [{k, date, amount}]. */
+function loanSchedule(d, l){
+  const n = loanRemaining(l), amt = loanMonthly(l), out = [];
+  if (!n || !(amt > 0) || !isISO(l.due_date)) return out;
+  const k0 = Number(l.current_installment);
+  for (let j = 0; j < n; j++){ const k = k0 + j; if (!loanPaidBy(d, l, k)) out.push({ k, date: loanDueDate(l, j), amount: amt }); }
+  return out;
+}
+/** Expected loan payments of month mk as cash-flow rows (they are not expenses: no accrued spending, nothing in Gastos). */
+function loanCashRows(d, mk){
+  const out = [];
+  for (const l of d.Loans || []) for (const x of loanSchedule(d, l)) if (monthOf(x.date) === mk)
+    out.push({ id: 'loan_' + l.id + '_' + x.k, date: x.date, cash_date: x.date, category: LOAN_CATEGORY, subcategory: '', description: l.name, payment_method: 'Bank Transfer', amount: x.amount, essential: 'Yes', card_id: '', status: 'Counted', _loan: l.id, _k: x.k });
+  return out;
+}
+/** Runs the loan from its balance date: fixed payment `pay`, at most n periods (Infinity = until paid), an optional extra payment
+    {date, amount} that lowers the balance from that day. Interest per period = rate × balance × days ÷ 360 (split at the extra
+    payment), plus IVA at loanIvaRate. With adjustLast, the n-th payment pays whatever is left. */
+function loanRun(l, pay, n, extra, adjustLast){
+  let b = Number(l.balance) || 0, tot = 0, k = 0, last = pay; const r = (Number(l.annual_rate) || 0) / 100, iva = loanIvaRate(l);
+  while (b > 0.004){
+    k++;
+    const from = loanCut(l, k - 1), to = loanCut(l, k);
+    let i;
+    if (extra && extra.date >= from && extra.date < to){ i = b * r * diffDays(from, extra.date) / 360; b = round2(b - extra.amount); i += Math.max(0, b) * r * diffDays(extra.date, to) / 360; }
+    else i = b * r * diffDays(from, to) / 360;
+    i = round2(i); const tax = round2(i * iva);
+    let p = pay;
+    if (b <= 0) p = 0; else if ((adjustLast && k === n) || b + i + tax <= pay) p = round2(b + i + tax);
+    b = round2(b - (p - i - tax)); tot += i + tax; last = p;
+    if ((n !== Infinity && k >= n) || k > 1200 || (p <= i + tax && b > 0 && n === Infinity)) break;
+  }
+  return { interest: round2(tot), periods: k, balance: round2(b), last };
+}
+/** Level payment that pays the loan in exactly n periods (with the extra payment, if any). */
+function loanLevelPayment(l, n, extra){
+  let lo = 0, hi = (Number(l.balance) || 0) * 2 + 1;
+  for (let it = 0; it < 80; it++){ const mid = (lo + hi) / 2; if (loanRun(l, mid, n, extra, false).balance > 0) lo = mid; else hi = mid; }
+  return round2(hi);
+}
+/** Simulador de abono: extra payment `amount` on `date`. Default option (Scotiabank, cláusula 71ª): lower the monthly payment and keep
+    the term. Other option: keep the monthly payment and shorten the term (to confirm with the bank). */
+function simulateLoanPrepay(l, amount, date){
+  const bal = Number(l.balance) || 0, n = loanRemaining(l), pay = loanMonthly(l);
+  if (!(bal > 0) || !isISO(l.balance_date) || !n || !(pay > 0) || !(Number(l.annual_rate) >= 0)) return { error: 'data' };
+  if (!(amount > 0)) return { error: 'amount' };
+  if (!isISO(date) || date < l.balance_date || date >= loanCut(l, n)) return { error: 'date' };
+  if (amount >= bal) return { error: 'payoff' };
+  const extra = { date, amount: round2(amount) };
+  const base = loanRun(l, pay, n, null, true);
+  const p1 = loanLevelPayment(l, n, extra), ra = loanRun(l, p1, n, extra, true);
+  const rb = loanRun(l, pay, Infinity, extra, false);
+  const opt = (payment, r) => ({ payment, periods: r.periods, last: r.last, interest: r.interest, saving: round2(base.interest - r.interest) });
+  return { base: { payment: pay, periods: base.periods, last: base.last, interest: base.interest }, keepTerm: opt(p1, ra), shortenTerm: Object.assign(opt(pay, rb), { confirm: true }) };
+}
 /** Cash flow by cash_date; Bank Fees included. */
 function cashFlowTotal(d, mk){ return round2(cashFlowExpenses(d, mk).reduce((t,e)=>t+Number(e.amount||0),0)); }
 function cashFlowBreakdown(d, mk){
   const groups = new Map();
   for (const e of cashFlowExpenses(d, mk)){
     let key, g;
-    if (e.payment_method === 'Credit Card'){
+    if (e._loan){
+      const l = (d.Loans || []).find(x => x.id === e._loan);
+      key = 'loan|' + e._loan + '|' + e.cash_date;
+      g = groups.get(key) || { type:'loan', loan: l, name: l ? l.name : '', date: e.cash_date, k: e._k, amount: 0 };
+    } else if (e.payment_method === 'Credit Card'){
       const card = d.Cards.find(c=>c.id===e.card_id);
       key = 'card|'+e.card_id+'|'+e.cash_date;
       g = groups.get(key) || { type:'card', card, cardName: card ? card.name : t('card.unknown'), date:e.cash_date, window: card ? windowLabel(card) : '', amount:0, unrecorded:0 };
@@ -1872,7 +2101,8 @@ function cashFlowBreakdown(d, mk){
     }
     g.amount = round2(g.amount + Number(e.amount||0)); groups.set(key, g);
   }
-  return [...groups.values()].sort((a,b)=> (a.type===b.type ? 0 : a.type==='card'?-1:1) || String(a.date||'').localeCompare(String(b.date||'')));
+  const ord = { card: 0, loan: 1, method: 2 };
+  return [...groups.values()].sort((a,b)=> (ord[a.type] - ord[b.type]) || String(a.date||'').localeCompare(String(b.date||'')));
 }
 function plannedFor(d, mk, cat){ const r = d.Budget.find(b=>b.month===mk && b.category===cat); return r ? Number(r.planned)||0 : 0; }
 function plannedSavings(d, mk){
@@ -2351,7 +2581,8 @@ function defaultData(){
     MonthSnapshots: [],
     GoalsFunds: [],
     GoalContributions: [],
-    CardPayments: []
+    CardPayments: [],
+    Loans: []
   };
 }
 
@@ -2470,7 +2701,7 @@ const Sheets = {
 };
 function mergeData(remote, local){
   const out = {};
-  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id, MonthSnapshots:o=>o.month, GoalsFunds:o=>o.id, GoalContributions:o=>o.id, CardPayments:o=>o.id };
+  const keyOf = { Expenses:o=>o.id, Income:o=>o.id, Cards:o=>o.id, Categories:o=>o.name, Budget:o=>o.month+'|'+o.category, ImportLog:o=>o.timestamp+'|'+o.action, IrregularIncome:o=>o.id, MonthSnapshots:o=>o.month, GoalsFunds:o=>o.id, GoalContributions:o=>o.id, CardPayments:o=>o.id, Loans:o=>o.id };
   for (const t of TABLE_NAMES){
     const seen = new Set((remote[t]||[]).map(keyOf[t]));
     out[t] = [...(remote[t]||[]), ...(local[t]||[]).filter(o => !seen.has(keyOf[t](o)))];
@@ -2588,6 +2819,7 @@ const ICONS = {
   budget:'<path d="M4 20h16"/><rect x="5.5" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="6" width="3" height="11" rx="1"/><rect x="15.5" y="9" width="3" height="8" rx="1"/>',
   income:'<circle cx="12" cy="12" r="8.5"/><path d="M14.6 9.4c-.5-.9-1.5-1.4-2.7-1.4-1.5 0-2.6.8-2.6 2 0 2.9 5.6 1.4 5.6 4.1 0 1.3-1.2 2-2.9 2-1.2 0-2.3-.5-2.8-1.5M12 6.6v1.4M12 16.1v1.4"/>',
   cards:'<rect x="3" y="5.5" width="18" height="13" rx="2.2"/><path d="M3 10h18M7 14.5h4"/>',
+  loans:'<rect x="2.5" y="6" width="14" height="9" rx="1.5"/><circle cx="9.5" cy="10.5" r="2"/><rect x="14.5" y="14" width="7" height="6.5" rx="1.2"/><path d="M16 14v-1.6a2 2 0 0 1 4 0V14"/>',
   backup:'<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.4 1.6 3.7 3.7 0 0 1-.8 7.4z"/><path d="M12 15.5v-5M9.6 12.8 12 10.4l2.4 2.4"/>',
   more:'<circle cx="6.5" cy="6.5" r="2.2"/><circle cx="17.5" cy="6.5" r="2.2"/><circle cx="6.5" cy="17.5" r="2.2"/><circle cx="17.5" cy="17.5" r="2.2"/>',
   goals:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.8"/><circle cx="12" cy="12" r="1.3"/>',
@@ -2629,7 +2861,7 @@ const catBadge = name => `<span class="cib">${catIcon(name)}</span>`;
 const catName = (name, after='') => `<span class="catname">${catBadge(name)}<span>${esc(name)}${after}</span></span>`;
 /* Bottom bar: Inicio, Agregar, Más. Every other screen is opened from Más and has a "‹ Más" button back. */
 const NAV = ['dashboard','add','more']; // labels: t('nav.' + key)
-const MORE = ['log','budget','goals','income','cards','snapshot','sims','backup'];
+const MORE = ['log','budget','goals','income','cards','loans','snapshot','sims','backup'];
 const SCREENS = [...NAV, ...MORE];
 const inMore = r => MORE.includes(r);
 function route(){ const h = (location.hash||'#dashboard').slice(1).split('?')[0]; return SCREENS.includes(h) ? h : 'dashboard'; }
@@ -2642,7 +2874,7 @@ const UI = { month: monthOf(todayISO()), log: null, editId: null, form: null, bu
 function render(){
   renderNav();
   const r = route();
-  ({dashboard:renderDashboard, add:renderAdd, more:renderMore, log:renderLog, budget:renderBudget, goals:renderGoals, income:renderIncome, cards:renderCards,
+  ({dashboard:renderDashboard, add:renderAdd, more:renderMore, log:renderLog, budget:renderBudget, goals:renderGoals, income:renderIncome, cards:renderCards, loans:renderLoans,
     snapshot:renderSnapshot, sims:renderSims, backup:renderBackup})[r]();
 }
 /* ---------------- Más: menu of sections ---------------- */
@@ -2865,6 +3097,8 @@ function renderDashboard(){
       <div class="card"><h3>${t('dash.cashBreakdown')}</h3>
         ${br.length ? br.map(g => g.type==='card'
           ? `<div class="cashline"><span>${esc(g.cardName)}, ${esc(dayMonth(g.date))}${g.window && g.window.includes('–') ? esc(t('dash.window', { w: g.window })) : ''}${g.unrecorded ? `<span class="muted small" data-unrec style="display:block">${t('dash.unrecorded', { x: money(g.unrecorded) })}</span>` : ''}</span><strong>${money(g.amount)}</strong></div>`
+          : g.type==='loan'
+          ? `<div class="cashline" data-loanline><span>${esc(g.name)}, ${esc(dayMonth(g.date))}<span class="muted small" style="display:block">${t('loan.expectedLine', { k: g.k, n: g.loan ? esc(g.loan.term_months) : '' })}</span></span><strong>${money(g.amount)}</strong></div>`
           : `<div class="cashline"><span>${esc(lbl('pm', g.method))}</span><strong>${money(g.amount)}</strong></div>`).join('') : `<p class="muted small">${t('dash.noCashOut')}</p>`}
         <div class="cashline"><span><strong>${t('common.total')}</strong></span><strong>${money(s.cashFlow)}</strong></div>
         <p class="muted small">${t('dash.cashNote')}</p>
@@ -3623,6 +3857,156 @@ function editCard(id){
   }, id ? { label: t('common.delete'), disabled: d.Expenses.some(e=>e.card_id===id) || (d.CardPayments||[]).some(p=>p.card_id===id), title: t('card.cantDelete'), run: () => { d.Cards.splice(d.Cards.indexOf(c),1); saveTables('Cards'); render(); } } : null);
 }
 
+/* ---------------- Préstamos ---------------- */
+function renderLoans(){
+  const d = D(), today = todayISO(), loans = d.Loans || [];
+  const v = x => x===''||x===undefined ? '<span class="muted">—</span>' : money(x);
+  $('#main').innerHTML = `
+    <h2>${t('nav.loans')}</h2>
+    <p class="muted small" style="margin-top:0">${t('loan.intro')}</p>
+    ${loans.length ? '' : `<div class="card"><p class="muted small" style="margin:0">${t('loan.none')}</p></div>`}
+    ${loans.map(l => {
+      const days = isISO(l.due_date) ? diffDays(today, l.due_date) : null;
+      const calc = isISO(l.balance_date) && Number(l.cutoff_day) ? loanInterest(l.balance, l.annual_rate, loanCut(l, 0), loanCut(l, 1)) : null;
+      const per = isISO(l.balance_date) && Number(l.cutoff_day) ? diffDays(loanCut(l, 0), loanCut(l, 1)) : null;
+      const paid = loanPaymentsRecorded(d, l);
+      return `<div class="card" data-loan="${esc(l.id)}"><div class="row"><h3 style="margin:0">${esc(l.name)} ${l.lender ? `<span class="muted">${esc(l.lender)}</span>` : ''}</h3><span class="spacer"></span>
+        ${days!==null && days>=0 && days<=7 ? `<span class="badge ${days<=2?'bad':'warn'}">⚠ ${tn('card.dueIn', days)}</span>` : ''}
+        <button class="btn sm primary" data-lpay="${esc(l.id)}">${t('loan.registerPay')}</button><button class="btn sm" data-lsim="${esc(l.id)}">${t('loan.simulate')}</button><button class="btn sm" data-ledit="${esc(l.id)}">${t('common.edit')}</button></div>
+        <dl class="kv" style="margin-top:10px">
+          <dt>${t('loan.installment')}</dt><dd>${capturedNum(l.current_installment) && capturedNum(l.term_months) ? t('loan.kOfN', { k: esc(l.current_installment), n: esc(l.term_months) }) : '—'}${loanRemaining(l) ? ` <span class="muted small">(${tn('loan.left', loanRemaining(l))})</span>` : ''}</dd>
+          <dt>${t('loan.balance')}</dt><dd>${v(l.balance)}${isISO(l.balance_date) ? ` <span class="muted small">(${t('loan.cutOn', { date: esc(fmtDate(l.balance_date)) })})</span>` : ''}</dd>
+          <dt>${t('loan.monthly')}</dt><dd><strong>${money(loanMonthly(l))}</strong></dd>
+          <dt>${t('loan.interest')}</dt><dd>${v(l.interest)}${calc!==null ? ` <span class="muted small" data-lcalc>(${t('loan.calcInterest', { x: money(calc), days: per })})</span>` : ''}</dd>
+          <dt>${t('loan.iva')}</dt><dd>${v(l.iva)} <span class="muted small">(${t('loan.ivaPctShort', { x: round2(loanIvaRate(l) * 100) })})</span></dd>
+          <dt>${t('loan.principal')}</dt><dd>${v(l.principal)}</dd>
+          <dt>${t('loan.dueDate')}</dt><dd>${esc(fmtDate(l.due_date))||'—'}${days!==null && days>=0 ? ` <span class="muted small">(${days===0 ? t('card.today') : t('card.inD', { n: days })})</span>` : ''}</dd>
+          <dt>${t('loan.days')}</dt><dd>${t('loan.daysVal', { cut: esc(l.cutoff_day)||'—', pay: esc(l.payment_day)||'—' })}</dd>
+          <dt>${t('loan.original')}</dt><dd>${v(l.original_amount)}</dd>
+          <dt>${t('loan.rate')}</dt><dd>${capturedNum(l.annual_rate) ? esc(l.annual_rate) + '%' : '—'}</dd>
+        </dl>${l.notes ? `<p class="small muted">${esc(l.notes)}</p>` : ''}
+        ${paid.length ? `<details class="more" data-lplist="${esc(l.id)}"><summary>${t('cp.list', { n: paid.length })}</summary>${paid.map(k => { const e = loanPaidBy(d, l, k);
+          return `<div class="gper" data-lprow="${k}"><div class="cashline" style="margin:0"><span>${t('loan.kOfN', { k, n: esc(l.term_months) })} · ${esc(fmtDate(e.date))}</span><span class="row" style="gap:6px;flex-wrap:nowrap"><strong>${money(e.amount)}</strong><button class="btn sm danger" data-lpdel="${esc(l.id)}" data-k="${k}" aria-label="${esc(t('cp.delAria'))}">✕</button></span></div></div>`; }).join('')}
+          <p class="muted small">${t('loan.paidNote')}</p></details>` : ''}
+      </div>`;
+    }).join('')}
+    <button class="btn primary" id="addLoan">${t('loan.add')}</button>
+    <p class="muted small">${t('loan.cashNote')}</p>`;
+  $('#addLoan').onclick = () => editLoan(null);
+  $('#main').querySelectorAll('[data-ledit]').forEach(b => b.onclick = () => editLoan(b.dataset.ledit));
+  $('#main').querySelectorAll('[data-lpay]').forEach(b => b.onclick = () => openLoanPayment(b.dataset.lpay));
+  $('#main').querySelectorAll('[data-lsim]').forEach(b => b.onclick = () => openLoanPrepay(b.dataset.lsim));
+  $('#main').querySelectorAll('[data-lpdel]').forEach(b => b.onclick = () => {
+    const l = loans.find(x => x.id === b.dataset.lpdel), k = Number(b.dataset.k), e = l && loanPaidBy(d, l, k); if (!e) return;
+    if (!confirm(t('loan.confirmDelPay', { k, x: money(e.amount), date: fmtDate(e.date) }))) return;
+    d.Expenses.splice(d.Expenses.indexOf(e), 1); delete l.payments[k];
+    saveTables('Expenses', 'Loans'); render(); toast(t('cp.deleted'));
+  });
+}
+function editLoan(id){
+  const d = D(); d.Loans = d.Loans || [];
+  const l = id ? d.Loans.find(x => x.id === id) : { name:'', lender:'', original_amount:'', annual_rate:'', term_months:'', current_installment:'', balance:'', balance_date:'', interest:'', iva:'', principal:'', iva_pct: LOAN_IVA_DEFAULT, due_date:'', cutoff_day:'', payment_day:'', payments:{}, notes:'' };
+  const dec = 'decimal';
+  openForm(id ? t('loan.edit') : t('loan.add'), [
+    {name:'name', label: t('loan.name'), type:'text', required:true},
+    {name:'lender', label: t('loan.lender'), type:'text'},
+    {name:'original_amount', label: t('loan.original'), type:'money'},
+    {name:'annual_rate', label: t('loan.rateLabel'), type:'text', inputmode:dec},
+    {name:'term_months', label: t('loan.term'), type:'number'},
+    {name:'current_installment', label: t('loan.current'), type:'number'},
+    {name:'balance', label: t('loan.balance'), type:'money'},
+    {name:'balance_date', label: t('loan.balanceDate'), type:'date'},
+    {name:'interest', label: t('loan.interest'), type:'money'},
+    {name:'iva', label: t('loan.iva'), type:'money'},
+    {name:'principal', label: t('loan.principal'), type:'money'},
+    {name:'iva_pct', label: t('loan.ivaPct'), type:'text', inputmode:dec},
+    {name:'due_date', label: t('loan.dueDate'), type:'date'},
+    {name:'cutoff_day', label: t('card.cutoffLabel'), type:'number'},
+    {name:'payment_day', label: t('card.payDayLabel'), type:'number'},
+    {name:'notes', label: t('common.notes'), type:'text'}
+  ], l, v => {
+    if (!v.name.trim()) return t('loan.errName');
+    for (const k of ['original_amount','balance','interest','iva','principal']){ if (v[k] !== ''){ const n = parseMoney(v[k]); if (!isFinite(n) || n < 0) return t('loan.errAmounts'); v[k] = n; } }
+    for (const k of ['annual_rate','iva_pct']){ if (v[k] !== ''){ const n = Number(String(v[k]).replace('%','').replace(',', '.').trim()); if (!isFinite(n) || n < 0) return t('loan.errRate'); v[k] = n; } }
+    const term = v.term_months === '' ? '' : Number(v.term_months), cur = v.current_installment === '' ? '' : Number(v.current_installment);
+    if (term !== '' && !(Number.isInteger(term) && term >= 1 && term <= 600)) return t('loan.errTerm');
+    if (cur !== '' && !(Number.isInteger(cur) && cur >= 1 && (term === '' || cur <= term))) return t('loan.errCurrent');
+    for (const k of ['cutoff_day','payment_day']){ if (v[k] !== ''){ const n = Number(v[k]); if (!(Number.isInteger(n) && n >= 1 && n <= 31)) return k === 'cutoff_day' ? t('card.errCutoff') : t('card.errPayDay'); v[k] = n; } }
+    for (const k of ['balance_date','due_date']) if (v[k] !== '' && !isISO(v[k])) return t('err.date');
+    const row = normalizeRow('Loans', Object.assign({}, l, v, { id: l.id || uid('loan_'), name: v.name.trim(), lender: v.lender.trim(), term_months: term, current_installment: cur, payments: l.payments || {} }));
+    if (id) Object.assign(l, row); else d.Loans.push(row);
+    saveTables('Loans'); render(); toast(t('loan.saved', { x: row.name }));
+  }, id ? { label: t('common.delete'), disabled: loanPaymentsRecorded(d, l).length > 0, title: t('loan.cantDelete'), run: () => { d.Loans.splice(d.Loans.indexOf(l), 1); saveTables('Loans'); render(); } } : null);
+}
+/** Registrar pago de un préstamo: saves an expense in Gastos (Pagos de Préstamos) and links it to the installment. */
+function openLoanPayment(id){
+  const d = D(), l = (d.Loans || []).find(x => x.id === id); if (!l) return;
+  const dlg = $('#dlg'), form = $('#dlgForm'), sched = loanSchedule(d, l);
+  if (!sched.length){ toast(t('loan.noneDue')); return; }
+  const methods = PAYMENT_METHODS.filter(m => m !== 'Credit Card');
+  form.innerHTML = `<h2>${t('loan.registerPay')}</h2>
+    <p class="muted small" style="margin-top:0">${t('loan.payIntro', { name: esc(l.name) })}</p>
+    <label class="f"><span>${t('loan.installment')}</span><select id="lpK">${sched.slice(0, 24).map(x => opt(String(x.k), String(sched[0].k), t('loan.kOfN', { k: x.k, n: l.term_months }) + ' · ' + fmtDate(x.date))).join('')}</select></label>
+    <div class="form-grid">
+      <label class="f"><span>${t('cp.amount')}</span><input id="lpAmount" inputmode="decimal" value="${loanMonthly(l).toFixed(2)}"></label>
+      <label class="f"><span>${t('simp.date')}</span><input id="lpDate" type="date" value="${esc(todayISO())}"></label>
+    </div>
+    <label class="f"><span>${t('add.method')}</span><select id="lpMethod">${methods.map(m => opt(m, 'Bank Transfer', lbl('pm', m))).join('')}</select></label>
+    <p class="muted small">${t('loan.payNote')}</p>
+    <div class="callout bad hidden" id="lpErr"></div>
+    <div class="actions"><span class="spacer"></span><button type="button" class="btn" id="lpCancel">${t('common.cancel')}</button><button type="submit" class="btn primary">${t('loan.registerPay')}</button></div>`;
+  form.oninput = null; form.onchange = null;
+  form.onsubmit = ev => {
+    ev.preventDefault();
+    const k = Number($('#lpK').value), amount = parseMoney($('#lpAmount').value), date = $('#lpDate').value, err = $('#lpErr');
+    const msg = !(amount > 0) ? t('err.amountPositive') : !isISO(date) ? t('err.date') : '';
+    if (msg){ err.textContent = msg; err.classList.remove('hidden'); return; }
+    const cat = d.Categories.some(c => c.name === LOAN_CATEGORY) ? LOAN_CATEGORY : (expenseCategories()[0] || LOAN_CATEGORY);
+    const e = normalizeRow('Expenses', { id: uid('e_'), date, cash_date: date, category: cat, subcategory: '', description: `${l.name} · ${t('loan.kOfN', { k, n: l.term_months })}`, payment_method: $('#lpMethod').value, amount: round2(amount), essential: 'Yes', card_id: '', status: 'Counted', notes: '', updated_at: new Date().toISOString() });
+    d.Expenses.push(e); l.payments = Object.assign({}, l.payments || {}, { [k]: e.id });
+    saveTables('Expenses', 'Loans'); dlg.close(); render(); toast(t('loan.paySaved', { x: money(e.amount), k }));
+  };
+  $('#lpCancel').onclick = () => dlg.close();
+  dlg.showModal();
+}
+/** Simulador de abono: one extra payment, two options compared. Calculation only; saves nothing. */
+function openLoanPrepay(id){
+  const d = D(), l = (d.Loans || []).find(x => x.id === id); if (!l) return;
+  const dlg = $('#dlg'), form = $('#dlgForm');
+  form.innerHTML = `<h2>${t('loan.simTitle')}</h2>
+    <p class="muted small" style="margin-top:0">${esc(l.name)} · ${t('loan.simIntro')}</p>
+    <div class="form-grid">
+      <label class="f"><span>${t('loan.simAmount')}</span><input id="lsAmount" inputmode="decimal" placeholder="$0.00"></label>
+      <label class="f"><span>${t('loan.simDate')}</span><input id="lsDate" type="date" value="${esc(todayISO())}"></label>
+    </div>
+    <div class="seg" id="lsOpt" role="group" aria-label="${esc(t('loan.simOption'))}"><button type="button" data-v="keepTerm" aria-pressed="true">${t('loan.optKeepTerm')}</button><button type="button" data-v="shortenTerm" aria-pressed="false">${t('loan.optShorten')}</button></div>
+    <div id="lsOut" aria-live="polite"></div>
+    <div class="actions"><span class="spacer"></span><button type="button" class="btn" id="lsClose">${t('common.close')}</button></div>`;
+  let pick = 'keepTerm';
+  const calc = () => {
+    const raw = $('#lsAmount').value.trim(), r = simulateLoanPrepay(l, raw === '' ? NaN : parseMoney(raw), $('#lsDate').value), out = $('#lsOut');
+    if (r.error){ out.innerHTML = `<p class="muted small">${t('loan.simErr.' + r.error, { date: esc(fmtDate(l.balance_date)) })}</p>`; return; }
+    const row = (k, a, b, cls = '') => `<div class="simrow ${cls}"><div class="hd"><span>${k}</span><strong>${b}</strong></div><p class="muted small">${t('loan.simNow', { x: a })}</p></div>`;
+    const o = r[pick];
+    out.innerHTML = `${pick === 'keepTerm' ? `<p class="small" data-lsdefault>${t('loan.optKeepTermHelp')}</p>` : `<div class="callout warn" data-lsconfirm>${t('loan.optShortenHelp')}</div>`}
+      ${row(t('loan.simPayment'), money(r.base.payment), money(o.payment))}
+      ${row(t('loan.simPeriods'), tn('loan.periods', r.base.periods), tn('loan.periods', o.periods))}
+      ${row(t('loan.simInterest'), money(r.base.interest), money(o.interest))}
+      <div class="simrow"><div class="hd"><span>${t('loan.simSaving')}</span><strong class="pos">${money(o.saving)}</strong></div></div>
+      <table class="small" style="width:100%;margin-top:8px" data-lscompare><thead><tr><th></th><th style="text-align:right">${t('loan.optKeepTermShort')}</th><th style="text-align:right">${t('loan.optShortenShort')}</th></tr></thead><tbody>
+        <tr><td>${t('loan.simPayment')}</td><td style="text-align:right">${money(r.keepTerm.payment)}</td><td style="text-align:right">${money(r.shortenTerm.payment)}</td></tr>
+        <tr><td>${t('loan.simPeriods')}</td><td style="text-align:right">${r.keepTerm.periods}</td><td style="text-align:right">${r.shortenTerm.periods}</td></tr>
+        <tr><td>${t('loan.simInterest')}</td><td style="text-align:right">${money(r.keepTerm.interest)}</td><td style="text-align:right">${money(r.shortenTerm.interest)}</td></tr>
+        <tr><td>${t('loan.simSaving')}</td><td style="text-align:right">${money(r.keepTerm.saving)}</td><td style="text-align:right">${money(r.shortenTerm.saving)}</td></tr></tbody></table>
+      <p class="muted small">${t('loan.simNote', { iva: round2(loanIvaRate(l) * 100) })}</p>`;
+  };
+  form.oninput = calc; form.onchange = calc;
+  form.querySelectorAll('#lsOpt button').forEach(b => b.onclick = () => { pick = b.dataset.v; form.querySelectorAll('#lsOpt button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); calc(); });
+  form.onsubmit = ev => ev.preventDefault();
+  $('#lsClose').onclick = () => dlg.close();
+  calc(); dlg.showModal();
+}
+
 /* ---------------- Backup ---------------- */
 function renderBackup(){
   const d = D(), id = LS.get('sheetId', null), connected = LS.get('connected', false);
@@ -3705,7 +4089,7 @@ function openForm(title, fields, values, onSave, del){
 window.BT = { statementDates, computeCashDate, recalcCardExpenses, windowLabel, nextCardPayment, incomeDates, incomeForMonth, irregularForMonth, monthIncome, nextIncome,
   accruedByCategory, accruedTotal, cashFlowTotal, cashFlowBreakdown, plannedSavings, essentialSplit, avg3, monthSummary, budgetStatus, advice,
   buildSnapshot, snapshotFor, snapshotChanges, closeMonth, compareSnapshots, monthEnded, statementCloseIn,
-  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, monthOnly, cardPaymentPlan, cardStatement, cardDuePanel, cashPieces, cashFlowExpenses, cardUnpaid, cardCredit, unpaidAfter, lastStatement, paymentStatement, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
+  simulateCardPayment, simDueDate, simulatePurchase, simulatePurchaseOption, pickPurchaseGoal, monthOnly, cardPaymentPlan, cardStatement, cardDuePanel, loanMonthly, loanIvaRate, loanInterest, loanRemaining, loanCut, loanDueDate, loanSchedule, loanCashRows, loanRun, loanLevelPayment, simulateLoanPrepay, loanPaymentsRecorded, LOAN_IVA_DEFAULT, cashPieces, cashFlowExpenses, cardUnpaid, cardCredit, unpaidAfter, lastStatement, paymentStatement, loanPayment, PURCHASE_OPTIONS, goalContributionsIn, paidFromFundsCash, goalProgress, fundPeriods, monthsUntil, suggestedPlan, setPaidFrom, addMonthsISO,
   money, fmtDate, dayMonth, monthName, monthShort, fmtStamp, parseMoney,
   t, tn, lbl, setLang, getLang: () => LANG, I18N, LANGS, exportCSV, importCSV, parseCSV, normalizeRow, rowsToObjects, toRowArray, mergeData, defaultData, clampDay, addMonths, TABLES, Store, render };
 if (TEST_MODE) Object.assign(window.BT, { _Sync: Sync, _Auth: Auth, _LS: LS }); // test hooks only
