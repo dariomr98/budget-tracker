@@ -1117,7 +1117,10 @@ async function run(BT, win){
     check(G23, 'Interest uses the days of the period (31) and the 360-day year', [BT.loanCut(L0, 0), BT.loanCut(L0, 1), calc], ['2026-12-03', '2027-01-03', 4634.42]);
     ok(G23, 'IVA at the loan\'s 10.26% on that interest ≈ statement $475.60 (difference under $1)', Math.abs(calc * BT.loanIvaRate(L0) - 475.60) < 1, String(calc * BT.loanIvaRate(L0)));
     check(G23, 'Monthly payment = interest + IVA + principal = $7,532.90; 45 installments left (4 of 48)', [BT.loanMonthly(L0), BT.loanRemaining(L0)], [7532.90, 45]);
-    check(G23, 'IVA (%) for projections: the field; empty → IVA ÷ interest of the statement; nothing → 10.26%', [BT.loanIvaRate(L0), +BT.loanIvaRate(withLoan({ iva_pct:'' }).Loans[0]).toFixed(4), BT.loanIvaRate(withLoan({ iva_pct:'', iva:'', interest:'' }).Loans[0]), BT.LOAN_IVA_DEFAULT], [0.1026, 0.1026, 0.1026, 10.26]);
+    check(G23, 'IVA (%) for projections: the loan\'s field; empty → 16% (the default)', [BT.loanIvaRate(L0), BT.loanIvaRate(withLoan({ iva_pct:'' }).Loans[0]), BT.LOAN_IVA_DEFAULT], [0.1026, 0.16, 16]);
+    { const m = BT.simulateLoanPrepay(L0, 20000, '2026-12-20'), g = BT.simulateLoanPrepay(withLoan({ iva_pct:16 }).Loans[0], 20000, '2026-12-20');
+      check(G23, 'Base without prepayment vs the contract: 10.26% pays off in 43 of 45 installments (warning); 16% ends in 45 (no warning)', [[m.base.periods, m.remaining, m.baseMismatch], [g.base.periods, g.remaining, g.baseMismatch]], [[43, 45, true], [45, 45, false]]);
+      check(G23, 'With 16% the lower-payment option keeps 45 installments, the same as the base (a prepayment never lengthens the loan)', [g.keepTerm.periods, g.keepTerm.periods <= g.base.periods, g.keepTerm.payment < 7532.90, g.shortenTerm.periods < g.base.periods], [45, true, true, true]); }
     // Cash flow
     { const d = withLoan(), sch = BT.loanSchedule(d, d.Loans[0]);
       check(G23, 'Expected payments: 45 installments, $7,532.90 each, from Jan 4 2027 (4 of 48) to Sep 4 2030 (48 of 48)', [sch.length, sch[0], sch[1].date, sch[44]], [45, { k:4, date:'2027-01-04', amount:7532.90 }, '2027-02-04', { k:48, date:'2030-09-04', amount:7532.90 }]);
@@ -1149,7 +1152,7 @@ async function run(BT, win){
     const fill = vals => { const f = doc.querySelector('#dlgForm'); for (const k in vals) f.elements[k].value = vals[k]; };
     const submit = async () => { doc.querySelector('#dlgForm button[type=submit]').click(); await tick(); };
     doc.querySelector('#addLoan').click(); await tick();
-    check(G23, 'Add form has every field (IVA % starts at 10.26)', ['name','lender','original_amount','annual_rate','term_months','current_installment','balance','balance_date','interest','iva','principal','iva_pct','due_date','cutoff_day','payment_day'].map(k => !!doc.querySelector('#dlgForm').elements[k]).concat([doc.querySelector('#dlgForm').elements.iva_pct.value]), [true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,'10.26']);
+    check(G23, 'Add form has every field (IVA % starts at 16)', ['name','lender','original_amount','annual_rate','term_months','current_installment','balance','balance_date','interest','iva','principal','iva_pct','due_date','cutoff_day','payment_day'].map(k => !!doc.querySelector('#dlgForm').elements[k]).concat([doc.querySelector('#dlgForm').elements.iva_pct.value]), [true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,'16']);
     await submit();
     ok(G23, 'Name is required: not saved', /nombre/.test(doc.querySelector('#dlgErr').textContent) && St.data.Loans.length === 0);
     fill({ name:'Scotiabank Préstamo Personal', lender:'Scotiabank', original_amount:'200,000', annual_rate:'27.85', term_months:'48', current_installment:'50', balance:'193,246.12', balance_date:'2026-12-03', interest:'4,634.42', iva:'475.60', principal:'2,422.88', due_date:'2027-01-04', cutoff_day:'3', payment_day:'4' });
@@ -1157,15 +1160,15 @@ async function run(BT, win){
     ok(G23, 'Current installment above the term (50 of 48): not saved', /cuota actual/.test(doc.querySelector('#dlgErr').textContent) && St.data.Loans.length === 0);
     fill({ current_installment:'4' }); await submit();
     const ln = St.data.Loans[0];
-    check(G23, 'Saved from the form (no code needed): one loan in the Loans tab, only Loans pending, no Google calls in test mode', [St.data.Loans.length, ln && [ln.name, ln.lender, ln.original_amount, ln.annual_rate, ln.term_months, ln.current_installment, ln.balance, ln.balance_date, ln.interest, ln.iva, ln.principal, ln.iva_pct, ln.due_date, ln.cutoff_day, ln.payment_day], Object.keys(St.dirty), calls], [1, ['Scotiabank Préstamo Personal','Scotiabank',200000,27.85,48,4,193246.12,'2026-12-03',4634.42,475.6,2422.88,10.26,'2027-01-04',3,4], ['Loans'], 0]);
+    check(G23, 'Saved from the form (no code needed): one loan in the Loans tab, only Loans pending, no Google calls in test mode', [St.data.Loans.length, ln && [ln.name, ln.lender, ln.original_amount, ln.annual_rate, ln.term_months, ln.current_installment, ln.balance, ln.balance_date, ln.interest, ln.iva, ln.principal, ln.iva_pct, ln.due_date, ln.cutoff_day, ln.payment_day], Object.keys(St.dirty), calls], [1, ['Scotiabank Préstamo Personal','Scotiabank',200000,27.85,48,4,193246.12,'2026-12-03',4634.42,475.6,2422.88,16,'2027-01-04',3,4], ['Loans'], 0]);
     const cardTxt = () => doc.querySelector('[data-loan]').textContent.replace(/\s+/g, ' ');
     ok(G23, 'Loan card: 4 de 48, capital $193,246.12 (corte 3 dic 2026), total $7,532.90 and the calculated interest $4,634.42 for 31 days', /Cuota\s*4 de 48/.test(cardTxt()) && /\$193,246\.12 \(corte 3 dic 2026\)/.test(cardTxt()) && /Mensualidad total\s*\$7,532\.90/.test(cardTxt()) && /calculado: \$4,634\.42 por 31 días/.test(cardTxt()), cardTxt().slice(0, 600));
     check(G23, 'Each loan has Registrar pago, Simular abono and Editar', [...doc.querySelectorAll('[data-loan] .row button')].map(b => b.textContent.trim()), ['Registrar pago', 'Simular abono', 'Editar']);
     doc.querySelector('[data-ledit]').click(); await tick();
     ok(G23, 'Edit: the loan has no payments, so Borrar is enabled', !doc.querySelector('#dlgDel').disabled);
-    fill({ notes:'Pago domiciliado', iva_pct:'16' }); await submit();
-    check(G23, 'Edit saves the changes in place (same id, still one loan)', [St.data.Loans.length, St.data.Loans[0].id === ln.id, St.data.Loans[0].notes, St.data.Loans[0].iva_pct], [1, true, 'Pago domiciliado', 16]);
-    doc.querySelector('[data-ledit]').click(); await tick(); fill({ iva_pct:'10.26' }); await submit();
+    fill({ notes:'Pago domiciliado', iva_pct:'10.26' }); await submit();
+    check(G23, 'Edit saves the changes in place (same id, still one loan)', [St.data.Loans.length, St.data.Loans[0].id === ln.id, St.data.Loans[0].notes, St.data.Loans[0].iva_pct], [1, true, 'Pago domiciliado', 10.26]);
+    doc.querySelector('[data-ledit]').click(); await tick(); fill({ iva_pct:'16' }); await submit();
     // Dashboard line in January
     check(G23, 'January cash flow has the expected $7,532.90 payment', [BT.cashFlowBreakdown(St.data,'2027-01').filter(g => g.type === 'loan').map(g => [g.date, g.amount])], [[['2027-01-04', 7532.90]]]);
     // Registrar pago
@@ -1188,6 +1191,15 @@ async function run(BT, win){
     doc.querySelector('#lsOpt [data-v="shortenTerm"]').click(); await tick();
     ok(G23, 'Other option: same payment, shorter term, marked "Confirmar con el banco"', /Confirmar con el banco/.test(doc.querySelector('[data-lsconfirm]').textContent) && simTxt().includes('Plazo restante' + sr.shortenTerm.periods + ' cuotas'), simTxt().slice(0, 400));
     check(G23, 'Simulator saves nothing', [St.data.Expenses.length, JSON.stringify(St.data.Loans[0].payments)], [1, JSON.stringify({ 4: ex.id })]);
+    ok(G23, 'With 16% the simulator shows no warning about the base', !doc.querySelector('[data-lsbase]'));
+    doc.querySelector('#lsClose').click(); await tick();
+    St.data.Loans[0].iva_pct = 10.26; BT.render(); await tick();
+    doc.querySelector('[data-lsim]').click(); await tick(); setV('#lsAmount', '20,000'); setV('#lsDate', '2026-12-20');
+    check(G23, 'With 10.26% the simulator warns with the exact text', doc.querySelector('[data-lsbase]') && doc.querySelector('[data-lsbase]').textContent, 'Con estos datos, tu mensualidad liquida en 43 cuotas, no en 45; revisa el IVA o pide la tabla de amortización al banco.');
+    BT.setLang('en', true); await tick(); setV('#lsAmount', '20,000');
+    check(G23, 'English warning', doc.querySelector('[data-lsbase]') && doc.querySelector('[data-lsbase]').textContent, 'With these figures, your monthly payment pays off the loan in 43 installments, not 45; check the IVA or ask the bank for the amortization table.');
+    BT.setLang('es', true); await tick();
+    St.data.Loans[0].iva_pct = 16; St.persist();
     doc.querySelector('#lsClose').click(); await tick();
     // English
     BT.setLang('en', true); win.location.hash = '#loans'; BT.render(); await tick();

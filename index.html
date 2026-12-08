@@ -804,6 +804,7 @@ const I18N = {
     "loan.add": "Agregar préstamo",
     "loan.balance": "Capital actual al corte",
     "loan.balanceDate": "Fecha de corte del capital",
+    "loan.baseMismatch": "Con estos datos, tu mensualidad liquida en {x} cuotas, no en {y}; revisa el IVA o pide la tabla de amortización al banco.",
     "loan.calcInterest": "calculado: {x} por {days} días",
     "loan.cantDelete": "Los préstamos con pagos registrados no se pueden borrar",
     "loan.cashNote": "La mensualidad prevista no aparece en Gastos ni cuenta como gasto devengado; solo en el flujo de caja. Al registrar el pago, se guarda como gasto en \"Pagos de Préstamos\" y reemplaza a la prevista.",
@@ -1493,6 +1494,7 @@ const I18N = {
     "loan.add": "Add loan",
     "loan.balance": "Principal balance at cutoff",
     "loan.balanceDate": "Cutoff date of the balance",
+    "loan.baseMismatch": "With these figures, your monthly payment pays off the loan in {x} installments, not {y}; check the IVA or ask the bank for the amortization table.",
     "loan.calcInterest": "calculated: {x} for {days} days",
     "loan.cantDelete": "Loans with recorded payments cannot be deleted",
     "loan.cashNote": "The expected payment does not appear in Expenses or count as accrued spending; only in cash flow. When you record the payment, it is saved as an expense in \"Pagos de Préstamos\" and replaces the expected one.",
@@ -2000,13 +2002,12 @@ function cardCredit(d, cardId){
    interest + principal) counts in cash flow on each due date, from the current installment to the last one, until a payment is
    recorded for that installment: "Registrar pago" saves an expense in Gastos (Pagos de Préstamos) and links it in loan.payments
    ({installment: expense id}); then that expense counts instead, never both. Interest of a period = annual rate × balance × days ÷ 360. */
-const LOAN_IVA_DEFAULT = 10.26;
+const LOAN_IVA_DEFAULT = 16;
 const LOAN_CATEGORY = 'Pagos de Préstamos';
 function loanMonthly(l){ return round2((Number(l.interest)||0) + (Number(l.iva)||0) + (Number(l.principal)||0)); }
-/** IVA rate on interest used for projections: the loan's IVA (%) field, else IVA ÷ interest of the captured payment, else 10.26%. */
+/** IVA rate on interest used for projections: the loan's IVA (%) field; empty → 16%. */
 function loanIvaRate(l){
   if (capturedNum(l.iva_pct) && Number(l.iva_pct) >= 0) return Number(l.iva_pct) / 100;
-  if (Number(l.interest) > 0 && capturedNum(l.iva)) return Number(l.iva) / Number(l.interest);
   return LOAN_IVA_DEFAULT / 100;
 }
 /** Interest of a period: annual rate (%) × balance × days ÷ 360. */
@@ -2078,7 +2079,7 @@ function simulateLoanPrepay(l, amount, date){
   const p1 = loanLevelPayment(l, n, extra), ra = loanRun(l, p1, n, extra, true);
   const rb = loanRun(l, pay, Infinity, extra, false);
   const opt = (payment, r) => ({ payment, periods: r.periods, last: r.last, interest: r.interest, saving: round2(base.interest - r.interest) });
-  return { base: { payment: pay, periods: base.periods, last: base.last, interest: base.interest }, keepTerm: opt(p1, ra), shortenTerm: Object.assign(opt(pay, rb), { confirm: true }) };
+  return { base: { payment: pay, periods: base.periods, last: base.last, interest: base.interest }, remaining: n, baseMismatch: base.periods !== n, keepTerm: opt(p1, ra), shortenTerm: Object.assign(opt(pay, rb), { confirm: true }) };
 }
 /** Cash flow by cash_date; Bank Fees included. */
 function cashFlowTotal(d, mk){ return round2(cashFlowExpenses(d, mk).reduce((t,e)=>t+Number(e.amount||0),0)); }
@@ -3988,7 +3989,7 @@ function openLoanPrepay(id){
     if (r.error){ out.innerHTML = `<p class="muted small">${t('loan.simErr.' + r.error, { date: esc(fmtDate(l.balance_date)) })}</p>`; return; }
     const row = (k, a, b, cls = '') => `<div class="simrow ${cls}"><div class="hd"><span>${k}</span><strong>${b}</strong></div><p class="muted small">${t('loan.simNow', { x: a })}</p></div>`;
     const o = r[pick];
-    out.innerHTML = `${pick === 'keepTerm' ? `<p class="small" data-lsdefault>${t('loan.optKeepTermHelp')}</p>` : `<div class="callout warn" data-lsconfirm>${t('loan.optShortenHelp')}</div>`}
+    out.innerHTML = `${r.baseMismatch ? `<div class="callout warn" data-lsbase>${t('loan.baseMismatch', { x: r.base.periods, y: r.remaining })}</div>` : ''}${pick === 'keepTerm' ? `<p class="small" data-lsdefault>${t('loan.optKeepTermHelp')}</p>` : `<div class="callout warn" data-lsconfirm>${t('loan.optShortenHelp')}</div>`}
       ${row(t('loan.simPayment'), money(r.base.payment), money(o.payment))}
       ${row(t('loan.simPeriods'), tn('loan.periods', r.base.periods), tn('loan.periods', o.periods))}
       ${row(t('loan.simInterest'), money(r.base.interest), money(o.interest))}
