@@ -8,7 +8,8 @@ import { extname, join, normalize } from 'node:path';
 import pg from 'pg';
 import { TYPES, bundle } from '../build.mjs';
 
-const REPO = join(import.meta.dirname, '../..');
+const ROOT = join(import.meta.dirname, '..');
+const AUREN = join(ROOT, '..'); // only inside budget-tracker, for auren.mjs
 export const DB_URL = process.env.DATABASE_URL ?? 'postgres://postgres@localhost:5432/mandado_test';
 
 // Empties the test database and loads the schema on top of a minimal imitation of Supabase's.
@@ -24,7 +25,7 @@ export async function resetDb() {
     alter default privileges in schema public grant execute on functions to anon, authenticated;
     create table auth.users (id uuid primary key default gen_random_uuid(), email text unique, email_confirmed_at timestamptz);
     create function auth.uid() returns uuid language sql stable as $f$ select (nullif(current_setting('request.jwt.claims', true), '')::json->>'sub')::uuid $f$;`);
-  const schema = readFileSync(join(REPO, 'mandado/supabase/schema.sql'), 'utf8');
+  const schema = readFileSync(join(ROOT, 'supabase/schema.sql'), 'utf8');
   await db.query(schema);
   await db.query(schema); // must be safe to run twice
   return db;
@@ -84,10 +85,10 @@ export async function startServer(port = 0) {
       if (ctl.failNextReply && url.pathname.endsWith('sync_push')) { ctl.failNextReply = false; return req.socket.destroy(); }
       res.writeHead(status, { 'content-type': 'application/json' }); return res.end(data === null || data === undefined ? '' : JSON.stringify(data));
     }
-    // Same paths as GitHub Pages: /budget-tracker/ is Auren, /budget-tracker/mandado/ is this app's build.
-    const file = normalize(url.pathname.replace(/^\/budget-tracker\//, '/')).replace(/\/$/, '/index.html');
+    // Same paths as GitHub Pages: /budget-tracker/ is Auren, /mandado/ is this app's build.
+    const file = normalize(url.pathname).replace(/\/$/, '/index.html');
     try {
-      const data = file.startsWith('/mandado/') ? app.get(file.slice(9)) : readFileSync(join(REPO, file));
+      const data = file.startsWith('/mandado/') ? app.get(file.slice(9)) : file.startsWith('/budget-tracker/') ? readFileSync(join(AUREN, file.slice(16))) : null;
       if (!data) throw new Error('404');
       res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }); res.end(data);
     } catch { res.writeHead(404); res.end(); }
@@ -96,7 +97,7 @@ export async function startServer(port = 0) {
   await listen(port);
   ctl.port = server.address().port;
   app = bundle({ SUPABASE_URL: `http://localhost:${ctl.port}`, SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' });
-  ctl.url = `http://localhost:${ctl.port}/budget-tracker/mandado/`;
+  ctl.url = `http://localhost:${ctl.port}/mandado/`;
   ctl.down = () => new Promise(ok => { server.close(ok); server.closeAllConnections(); });
   ctl.up = () => listen(ctl.port);
   ctl.stop = async () => { if (server.listening) await ctl.down(); await db.end(); };

@@ -2,9 +2,9 @@
 
 App web instalable para planear el mandado de la quincena y registrar lo que se gasta en Soriana y Carne Mart. Funciona sin señal.
 
-Dirección, una vez publicada: https://dariomr98.github.io/budget-tracker/mandado/
+Dirección, una vez publicada: https://dariomr98.github.io/mandado/
 
-Es independiente de Auren: no comparten datos. En este repositorio, que es público, solo hay código. **Nunca subas tickets reales**: traen tu nombre, la terminación de tu tarjeta y lo que compras.
+Es independiente de Auren: no comparten datos. El repositorio solo tiene código. **Nunca subas tickets reales**: traen tu nombre, la terminación de tu tarjeta y lo que compras.
 
 ## Puesta en marcha (una sola vez)
 
@@ -22,8 +22,20 @@ Los datos viven en un proyecto gratuito de [Supabase](https://supabase.com), que
    ```
    Deja activada la opción *Confirm email* del proveedor Email.
 5. **Conecta la app:** copia [`.env.example`](.env.example) como `.env.local` y escribe ahí la URL del proyecto y la llave *publishable*. Git ignora ese archivo. El build se detiene si la llave no es *publishable*.
-6. **Publica** el contenido de `dist/`, que se crea con `npm run build`. GitHub Pages no lo hace solo: hoy publica los archivos del repositorio tal cual, y ahí no están esos valores. Mientras no haya un build automático, la dirección de arriba muestra «Falta conectar la app».
+6. **Publica** la app (sección siguiente).
 7. **Entra tú primero.** La primera cuenta que entra crea el hogar; desde ese momento nadie más puede entrar sin invitación.
+
+### Publicar
+
+La dirección `/mandado/` corresponde a un repositorio llamado **`mandado`**, con el contenido de esta carpeta en su raíz. No se puede publicar ahí desde `budget-tracker`: GitHub Pages da un solo sitio por repositorio, y el de ese es Auren.
+
+En el repositorio `mandado`:
+
+1. **Settings → Secrets and variables → Actions → New repository secret:** crea `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`.
+2. **Settings → Pages → Source: GitHub Actions.**
+3. Sube el código a `main`. [`publicar.yml`](.github/workflows/publicar.yml) ejecuta `npm run build` y publica `dist/`, ahora y con cada cambio. También se puede lanzar a mano desde la pestaña Actions.
+
+Si falta un valor o la llave no es *publishable*, el flujo falla y queda publicada la versión anterior.
 
 ### Instalar en el teléfono
 
@@ -77,7 +89,7 @@ La URL y la llave *publishable* no están en el repositorio, pero cualquiera que
 
 ## Para desarrollar
 
-JavaScript con módulos y Preact. Dentro de `mandado/`, con Node 22 o posterior y `.env.local` listo:
+JavaScript con módulos y Preact. En esta carpeta, con Node 22 o posterior y `.env.local` listo:
 
 ```bash
 npm run dev       # archivos fuente en http://localhost:5173, sin service worker
@@ -101,7 +113,7 @@ npm run preview   # igual que build, y la sirve; aquí sí funciona sin señal
 ### Pruebas
 
 ```bash
-cd mandado/tests && npm install
+cd tests && npm install
 npm test            # lectores, quincenas, precios y asociación
 npm run test:config # .env.local llega a la app en desarrollo y en el build; necesita Playwright
 npm run test:db     # reglas de la base; necesita PostgreSQL
@@ -111,9 +123,9 @@ npm run test:auren  # convivencia con Auren (ver abajo); mismos requisitos
 
 ### Convivencia con Auren
 
-Mandado no modifica ningún archivo de Auren ni toca sus datos. Todo lo suyo está en esta carpeta.
+Mandado no modifica ningún archivo de Auren ni toca sus datos.
 
 - Auren, al actualizarse, vacía la caché del navegador que comparten las apps del mismo sitio. Por eso Mandado guarda sus archivos en IndexedDB, donde esa limpieza no llega.
-- **Límite conocido:** en un navegador donde ya se usa Auren, la primera visita a Mandado pasa por el service worker de Auren, que guarda esa página como si fuera la suya. Hasta que Auren se abra una vez con conexión, sin señal mostraría Mandado en su lugar. Los datos de Auren no se afectan. No se puede evitar desde esta carpeta; publicar Mandado en otra dirección lo elimina.
+- Las dos direcciones son distintas (`/budget-tracker/` y `/mandado/`), así que el service worker de una nunca atiende a la otra. `test:auren` lo comprueba; solo corre dentro de `budget-tracker`, donde está Auren.
 
 `DATABASE_URL` apunta a la base de pruebas, **que se borra en cada ejecución** (`postgres://postgres@localhost:5432/mandado_test` si no se indica). El SQL se prueba en un PostgreSQL real; los correos y las sesiones de Supabase se imitan.
