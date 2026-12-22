@@ -1,4 +1,4 @@
-// Generated from sw.template.js by build-sw.mjs. Do not edit sw.js by hand.
+// Template: build.mjs fills in the file lists and writes the result to dist/sw.js.
 // Keeps the whole app on the device, PDF reader and OCR included. It never touches the data:
 // that lives in IndexedDB, and requests to the server go straight to the network.
 const APP = /*APP*/;

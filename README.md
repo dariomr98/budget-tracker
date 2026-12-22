@@ -8,7 +8,7 @@ This repository contains **code only**. It holds no financial data, exports, bac
 
 ## Mandado (separate app)
 
-[`mandado/`](mandado/README.md) holds a second, independent app: fortnightly grocery budget, lists, ticket import and price history. It has its own address (`/budget-tracker/mandado/`), its own service worker, its own database and its own tests. It shares no data with Auren. Auren's `sw.js` ignores that folder and only cleans its own caches.
+[`mandado/`](mandado/README.md) holds a second, independent app: fortnightly grocery budget, lists, ticket import and price history. It has its own address (`/budget-tracker/mandado/`), its own service worker, its own database and its own tests. It shares no data with Auren.
 
 ## Navigation
 

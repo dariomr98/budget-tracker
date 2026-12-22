@@ -21,8 +21,8 @@ Los datos viven en un proyecto gratuito de [Supabase](https://supabase.com), que
    <h2>{{ .Token }}</h2>
    ```
    Deja activada la opción *Confirm email* del proveedor Email.
-5. **Conecta la app:** en Supabase copia la URL del proyecto y la llave *publishable* (o *anon*). Escríbelas en [`config.js`](config.js), ejecuta `node build-sw.mjs` dentro de `mandado/` y sube el cambio. Nunca pongas ahí una llave *secret* o *service_role*.
-6. **Publica:** al llegar a `main`, GitHub Pages la publica sola.
+5. **Conecta la app:** copia [`.env.example`](.env.example) como `.env.local` y escribe ahí la URL del proyecto y la llave *publishable*. Git ignora ese archivo. El build se detiene si la llave no es *publishable*.
+6. **Publica** el contenido de `dist/`, que se crea con `npm run build`. GitHub Pages no lo hace solo: hoy publica los archivos del repositorio tal cual, y ahí no están esos valores. Mientras no haya un build automático, la dirección de arriba muestra «Falta conectar la app».
 7. **Entra tú primero.** La primera cuenta que entra crea el hogar; desde ese momento nadie más puede entrar sin invitación.
 
 ### Instalar en el teléfono
@@ -73,11 +73,17 @@ El indicador de arriba a la derecha: verde *En línea*, azul *N por sincronizar*
 
 ## Seguridad
 
-La URL y la llave de `config.js` son públicas por diseño. Las tablas están cerradas para todos; solo se entra por funciones que toman el hogar de la sesión, nunca de lo que mande el teléfono. Una cuenta sin invitación no ve ni escribe nada.
+La URL y la llave *publishable* no están en el repositorio, pero cualquiera que abra la app publicada puede verlas: son públicas por diseño. Las tablas están cerradas para todos; solo se entra por funciones que toman el hogar de la sesión, nunca de lo que mande el teléfono. Una cuenta sin invitación no ve ni escribe nada.
 
 ## Para desarrollar
 
-Sin compilación: JavaScript con módulos y Preact. **Después de cambiar cualquier archivo, ejecuta `node build-sw.mjs`** (Node 22 o posterior); sin eso, los teléfonos no reciben la versión nueva.
+JavaScript con módulos y Preact. Dentro de `mandado/`, con Node 22 o posterior y `.env.local` listo:
+
+```bash
+npm run dev       # archivos fuente en http://localhost:5173, sin service worker
+npm run build     # app lista para publicar en dist/
+npm run preview   # igual que build, y la sirve; aquí sí funciona sin señal
+```
 
 | Ruta | Contenido |
 |---|---|
@@ -97,8 +103,12 @@ Sin compilación: JavaScript con módulos y Preact. **Después de cambiar cualqu
 ```bash
 cd mandado/tests && npm install
 npm test            # lectores, quincenas, precios y asociación
+npm run test:config # .env.local llega a la app en desarrollo y en el build; necesita Playwright
 npm run test:db     # reglas de la base; necesita PostgreSQL
 npm run test:e2e    # flujo completo en Chromium, modo avión incluido; necesita PostgreSQL y Playwright
+npm run test:auren  # convivencia con Auren (ver abajo); mismos requisitos
 ```
+
+`test:auren` **falla** mientras el `sw.js` de Auren, en la raíz, no tenga su ajuste: hoy, al actualizarse, borra los archivos sin conexión de Mandado si las dos apps se abren en el mismo navegador.
 
 `DATABASE_URL` apunta a la base de pruebas, **que se borra en cada ejecución** (`postgres://postgres@localhost:5432/mandado_test` si no se indica). El SQL se prueba en un PostgreSQL real; los correos y las sesiones de Supabase se imitan.

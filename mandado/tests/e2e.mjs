@@ -178,15 +178,6 @@ try {
   await status(p, /En línea/);
   step('si la sesión se revoca, los datos siguen ahí y se sincronizan al volver a entrar');
 
-  // ---------- Living next to Auren on the same site ----------
-  const auren = await b.ctx.newPage();
-  await auren.goto(srv.url.replace('mandado/', '')); await auren.evaluate(() => navigator.serviceWorker.ready); await auren.waitForTimeout(1000);
-  const caches1 = await auren.evaluate(() => caches.keys());
-  assert.ok(caches1.some(k => k.startsWith('mandado-app-')) && caches1.some(k => k.startsWith('budget-tracker-')));
-  await auren.close();
-  await b.ctx.setOffline(true); await q.reload(); await q.locator('[data-t=available]').waitFor();
-  step('Auren y Mandado no se borran los archivos guardados');
-
   // ---------- Edit and delete a purchase ----------
   await tab(p, 'Compras'); await p.locator('main .row', { hasText: 'Carne Mart' }).click();
   await p.getByRole('button', { name: 'Borrar' }).click();

@@ -1,9 +1,9 @@
 // Supabase over plain HTTP: email codes, session and the functions of supabase/schema.sql.
-import { SUPABASE_KEY, SUPABASE_URL } from '../config.js';
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '../config.js';
 
 const SESSION = 'mandado.session';
 const BASE = SUPABASE_URL.replace(/\/+$/, '');
-export const configured = !!(SUPABASE_URL && SUPABASE_KEY);
+export const configured = !!(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 
 export class Offline extends Error {}          // no signal or server unreachable: try later
 export class SignedOut extends Error {}        // the session was revoked: ask for a code again
@@ -16,7 +16,7 @@ async function call(path, body, token) {
   try {
     res = await fetch(BASE + path, {
       method: 'POST', body: JSON.stringify(body ?? {}), signal: AbortSignal.timeout(30000),
-      headers: { apikey: SUPABASE_KEY, 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+      headers: { apikey: SUPABASE_PUBLISHABLE_KEY, 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
     });
     const text = await res.text();
     let data = null;

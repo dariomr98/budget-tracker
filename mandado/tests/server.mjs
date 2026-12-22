@@ -4,11 +4,11 @@
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { join, normalize } from 'node:path';
+import { extname, join, normalize } from 'node:path';
 import pg from 'pg';
+import { TYPES, bundle } from '../build.mjs';
 
 const REPO = join(import.meta.dirname, '../..');
-const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', json: 'application/json', webmanifest: 'application/manifest+json', png: 'image/png', gz: 'application/gzip' };
 export const DB_URL = process.env.DATABASE_URL ?? 'postgres://postgres@localhost:5432/mandado_test';
 
 // Empties the test database and loads the schema on top of a minimal imitation of Supabase's.
@@ -17,8 +17,8 @@ export async function resetDb() {
   const db = new pg.Client(DB_URL);
   await db.connect();
   await db.query(`drop schema if exists public cascade; drop schema if exists auth cascade; create schema public; create schema auth;
-    do $$ begin create role anon; exception when duplicate_object then null; end $$;
-    do $$ begin create role authenticated; exception when duplicate_object then null; end $$;
+    do $$ begin create role anon; exception when duplicate_object or unique_violation then null; end $$;
+    do $$ begin create role authenticated; exception when duplicate_object or unique_violation then null; end $$;
     grant usage on schema public, auth to anon, authenticated;
     alter default privileges in schema public grant all on tables to anon, authenticated;
     alter default privileges in schema public grant execute on functions to anon, authenticated;
@@ -46,6 +46,7 @@ export async function startServer(port = 0) {
   const db = await resetDb();
   const codes = new Map(), tokens = new Map(), refresh = new Map();
   const ctl = { codes, tokens, refresh, db, requests: [], failNextReply: false };
+  let app;
   let queue = Promise.resolve();
   const serial = fn => (queue = queue.then(fn, fn)); // one connection: one call at a time
 
@@ -83,14 +84,18 @@ export async function startServer(port = 0) {
       if (ctl.failNextReply && url.pathname.endsWith('sync_push')) { ctl.failNextReply = false; return req.socket.destroy(); }
       res.writeHead(status, { 'content-type': 'application/json' }); return res.end(data === null || data === undefined ? '' : JSON.stringify(data));
     }
-    // Same paths as GitHub Pages: /budget-tracker/ is Auren, /budget-tracker/mandado/ is this app.
-    let file = normalize(url.pathname.replace(/^\/budget-tracker\//, '/')).replace(/\/$/, '/index.html');
-    if (file === '/mandado/config.js') { res.writeHead(200, { 'content-type': TYPES.js }); return res.end(`export const SUPABASE_URL = 'http://localhost:${server.address().port}'; export const SUPABASE_KEY = 'test';`); }
-    try { const data = readFileSync(join(REPO, file)); res.writeHead(200, { 'content-type': TYPES[file.split('.').pop()] ?? 'application/octet-stream' }); res.end(data); } catch { res.writeHead(404); res.end(); }
+    // Same paths as GitHub Pages: /budget-tracker/ is Auren, /budget-tracker/mandado/ is this app's build.
+    const file = normalize(url.pathname.replace(/^\/budget-tracker\//, '/')).replace(/\/$/, '/index.html');
+    try {
+      const data = file.startsWith('/mandado/') ? app.get(file.slice(9)) : readFileSync(join(REPO, file));
+      if (!data) throw new Error('404');
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }); res.end(data);
+    } catch { res.writeHead(404); res.end(); }
   });
   const listen = p => new Promise(ok => server.listen(p, ok));
   await listen(port);
   ctl.port = server.address().port;
+  app = bundle({ SUPABASE_URL: `http://localhost:${ctl.port}`, SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' });
   ctl.url = `http://localhost:${ctl.port}/budget-tracker/mandado/`;
   ctl.down = () => new Promise(ok => { server.close(ok); server.closeAllConnections(); });
   ctl.up = () => listen(ctl.port);
