@@ -109,6 +109,11 @@ npm run test:e2e    # flujo completo en Chromium, modo avión incluido; necesita
 npm run test:auren  # convivencia con Auren (ver abajo); mismos requisitos
 ```
 
-`test:auren` **falla** mientras el `sw.js` de Auren, en la raíz, no tenga su ajuste: hoy, al actualizarse, borra los archivos sin conexión de Mandado si las dos apps se abren en el mismo navegador.
+### Convivencia con Auren
+
+Mandado no modifica ningún archivo de Auren ni toca sus datos. Todo lo suyo está en esta carpeta.
+
+- Auren, al actualizarse, vacía la caché del navegador que comparten las apps del mismo sitio. Por eso Mandado guarda sus archivos en IndexedDB, donde esa limpieza no llega.
+- **Límite conocido:** en un navegador donde ya se usa Auren, la primera visita a Mandado pasa por el service worker de Auren, que guarda esa página como si fuera la suya. Hasta que Auren se abra una vez con conexión, sin señal mostraría Mandado en su lugar. Los datos de Auren no se afectan. No se puede evitar desde esta carpeta; publicar Mandado en otra dirección lo elimina.
 
 `DATABASE_URL` apunta a la base de pruebas, **que se borra en cada ejecución** (`postgres://postgres@localhost:5432/mandado_test` si no se indica). El SQL se prueba en un PostgreSQL real; los correos y las sesiones de Supabase se imitan.

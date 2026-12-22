@@ -6,10 +6,6 @@ Auren is a personal budget tracker that runs as a static web app on GitHub Pages
 
 This repository contains **code only**. It holds no financial data, exports, backups, tokens or secrets, and must never hold any.
 
-## Mandado (separate app)
-
-[`mandado/`](mandado/README.md) holds a second, independent app: fortnightly grocery budget, lists, ticket import and price history. It has its own address (`/budget-tracker/mandado/`), its own service worker, its own database and its own tests. It shares no data with Auren.
-
 ## Navigation
 
 The bottom bar has three buttons on phone and desktop: **Inicio** (Dashboard), **Agregar** (Add Expense) and **Más** (Home, Add and More in English). Más opens a two-column menu: Gastos (Expenses), Presupuesto (Budget), Metas y fondos, Ingresos (Income), Tarjetas (Cards), Préstamos (Loans), Foto del mes (close a month and compare months), Simuladores (Pago de tarjeta and Simulador de compras) and Respaldo (Backup). Each of these screens has a **‹ Más** button to go back. The Dashboard shows a summary of the month's photo with a link to Foto del mes.

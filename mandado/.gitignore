@@ -1,0 +1,5 @@
+# Local values and the build that contains them
+.env.local
+dist/
+node_modules/
+!.env.example
